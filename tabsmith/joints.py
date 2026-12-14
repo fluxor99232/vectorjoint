@@ -56,7 +56,9 @@ _pnt = _static(BRep_Tool, "Pnt")
 MIN_VOL = 1e-3   # mm^3
 MIN_DADO_WALL = 2.0   # mm of material kept between a hidden dado's groove and an edge
 
-KINDS = ("fingers", "tabs", "dado", "halving", "split", "butt", "none")
+KINDS = ("fingers", "tabs", "dado", "halving", "split", "split_shared", "butt", "none")
+SPLIT_STYLES = ("alternate", "shared")   # split joints: tabs alternate between the halves | every
+                                         # slot holds a tab of each half, reaching to the middle
 KIND_LABELS = {"fingers": "fingers", "tabs": "tabs and slots", "halving": "a halving joint",
                "split": "a split joint", "butt": "a butt joint"}
 
@@ -77,6 +79,7 @@ class Segment:
     s1: float
     owner: int   # plate index that keeps this piece
     side: int = 0  # split joints: which half of the split plate this tab belongs to (+1 / -1)
+    shared: bool = False   # split joints, shared style: a tab of both halves, each to the middle
 
 
 @dataclass
@@ -100,6 +103,7 @@ class Joint:
     open_b: tuple = (True, True)
     split: int = -1                    # split joints: index of the plate that is cut in two
     partner: int = -1                  # pre-split joints: second half (coplanar with a), b is crossed
+    split_style: str = ""              # split joints: "alternate" | "shared"
     dado: tuple = ()                   # dado joints: (grooved, inserted, depth, side, setback)
 
     @property
@@ -459,7 +463,23 @@ def segment_joint(jt: Joint, plates: list[Plate], settings: Settings) -> None:
     kind = jt.auto_kind if ov.kind == "auto" else ov.kind
     if ov.kind == "auto" and _wants_dado(jt, plates, settings):
         kind = "dado"
+    jt.split_style = ""
+    if kind in ("split", "split_shared"):
+        jt.split_style = "shared" if kind == "split_shared" or (
+            ov.kind == "auto" and settings.split_style == "shared") else "alternate"
+        kind = "split"
     segment_joint_kind(jt, plates, settings, kind, ov)
+
+
+def _split_count(n: int, L: float, min_seg: float, style: str) -> int:
+    """Segments of a split joint: whole, tab, whole, ..., whole. Alternating
+    tabs need 4k+1 (as many tabs for each half); shared ones 2k+1."""
+    k = 4 if style == "alternate" else 2
+    lo = 5 if style == "alternate" else 3
+    n = max(lo, k * round((n - 1) / k) + 1)
+    while n > lo and L / n < min_seg:
+        n -= k
+    return n
 
 
 def segment_joint_kind(jt: Joint, plates: list[Plate], settings: Settings, kind: str, ov) -> None:
@@ -515,10 +535,13 @@ def segment_joint_kind(jt: Joint, plates: list[Plate], settings: Settings, kind:
         w = settings.tab_for(max(tmax, plates[jt.partner].thickness))
         min_seg = max(2.0, 0.8 * tmin)
         n = ov.count if ov.count > 0 else max(1, round(L / w))
-        n = max(5, 4 * round((n - 1) / 4) + 1)
-        while n > 5 and L / n < min_seg:
-            n -= 4
-        step = L / n
+        step = L / _split_count(n, L, min_seg, jt.split_style)
+        n = round(L / step)
+        if jt.split_style == "shared":
+            for k in range(n):
+                jt.segments.append(Segment(jt.s0 + k * step, jt.s0 + (k + 1) * step,
+                                           b if k % 2 == 0 else a, shared=k % 2 == 1))
+            return
         half = h1
         for k in range(n):
             if k % 2 == 0:
@@ -536,16 +559,16 @@ def segment_joint_kind(jt: Joint, plates: list[Plate], settings: Settings, kind:
         w = settings.tab_for(tmax)
         min_seg = max(2.0, 0.8 * tmin)
         n = ov.count if ov.count > 0 else max(1, round(L / w))
-        n = max(5, 4 * round((n - 1) / 4) + 1)           # Q, tab, Q, tab, ..., Q
-        while n > 5 and L / n < min_seg:
-            n -= 4
+        n = _split_count(n, L, min_seg, jt.split_style)  # Q, tab, Q, tab, ..., Q
         step = L / n
         side = 1
+        shared = jt.split_style == "shared"
         for k in range(n):
             if k % 2 == 0:
                 jt.segments.append(Segment(jt.s0 + k * step, jt.s0 + (k + 1) * step, Q))
             else:
-                jt.segments.append(Segment(jt.s0 + k * step, jt.s0 + (k + 1) * step, P, side))
+                jt.segments.append(Segment(jt.s0 + k * step, jt.s0 + (k + 1) * step, P,
+                                           0 if shared else side, shared))
                 side = -side
         return
 
@@ -673,7 +696,8 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
     for jt in res.joints:
         if jt.partner >= 0:
             continue
-        if (settings.joint(jt.key).kind if settings.joint(jt.key).kind != "auto" else jt.auto_kind) != "split":
+        if (settings.joint(jt.key).kind if settings.joint(jt.key).kind != "auto" else jt.auto_kind) \
+                not in ("split", "split_shared"):
             continue
         pair = (jt.a, jt.b)
         P = min(pair, key=lambda i: (plates[i].face_area, -i))   # the bigger plate stays whole
@@ -696,6 +720,8 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
     removals: dict[int, list] = {p.index: [] for p in plates}
     split_tabs: dict[tuple, dict] = {}   # (P, Q) -> {+1: [pieces], -1: [pieces]}
     cl = max(0.0, settings.clearance)
+    world = 4 * float(np.linalg.norm(np.max([bbox(p.extended)[1] for p in plates], axis=0)
+                                     - np.min([bbox(p.extended)[0] for p in plates], axis=0))) + 100
     for jt in res.joints:
         if not jt.segments:
             continue
@@ -720,17 +746,30 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
                 removals[ins].append(rest)
             continue
         members = [jt.a, jt.b] + ([jt.partner] if jt.partner >= 0 else [])
+        if jt.kind == "split" and jt.split_style == "shared" and jt.partner < 0 and jt.split >= 0:
+            # the split happens even without tabs to hand out: each half keeps its side of every tab
+            Q = jt.b if jt.split == jt.a else jt.a
+            split_tabs.setdefault((jt.split, Q), {1: [], -1: []})["shared"] = True
         for sg in jt.segments:
             losers = [m for m in members if m != sg.owner]
             loser = losers[0]
             lo = sg.s0 - (cl / 2 if sg.s0 > jt.s0 + 1e-6 else 0)
             hi = sg.s1 + (cl / 2 if sg.s1 < jt.s1 - 1e-6 else 0)
             piece = common(jt.region, _slab(jt, lo, hi, size))
-            if volume(piece) > MIN_VOL:
-                for m in losers:
-                    removals[m].append(piece)
-                if sg.side:
-                    split_tabs.setdefault((sg.owner, loser), {1: [], -1: []})[sg.side].append(piece)
+            if volume(piece) <= MIN_VOL:
+                continue
+            if sg.shared and jt.partner >= 0:
+                # modelled halves: each keeps the tab on its side of the crossed plate's middle
+                Q = plates[jt.b]
+                removals[jt.b].append(piece)
+                for h, other in ((jt.a, jt.partner), (jt.partner, jt.a)):
+                    away = -1 if float(centroid(plates[h].original) @ Q.normal) > Q.mid else 1
+                    removals[h].append(common(piece, _halfspace(Q, away, world, -cl / 4)))
+                continue
+            for m in losers:
+                removals[m].append(piece)
+            if sg.side:
+                split_tabs.setdefault((sg.owner, loser), {1: [], -1: []})[sg.side].append(piece)
     for k in res.corners:
         for i in k.plates:
             if i == k.owner:
@@ -752,7 +791,7 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
 
     if split_tabs:
         report("Splitting parts", 0.75)
-        _apply_splits(plates, split_tabs, res)
+        _apply_splits(plates, split_tabs, res, cl)
     res.info = msgs
     return res
 
@@ -760,19 +799,22 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
 _SIDE_NAMES = {0: ("left", "right"), 1: ("front", "back"), 2: ("lower", "upper")}
 
 
-def _halfspace(Q: Plate, side: int, size: float):
-    """Everything on one side of Q's mid plane, as a big box."""
+def _halfspace(Q: Plate, side: int, size: float, shift: float = 0.0):
+    """Everything on one side of Q's mid plane, as a big box. ``shift`` moves
+    the box's face that far further into that side (negative: across the middle)."""
     n = np.asarray(Q.normal, float) * side
     ref = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0, 1.0, 0])
     x = unit(np.cross(n, ref))
     y = np.cross(n, x)
-    o = np.asarray(Q.normal, float) * Q.mid - x * size / 2 - y * size / 2
+    o = np.asarray(Q.normal, float) * Q.mid + n * shift - x * size / 2 - y * size / 2
     return oriented_box(o, x, n, size, size, size / 2)
 
 
-def _apply_splits(plates: list[Plate], split_tabs: dict, res: JointResult) -> None:
-    """Cut each split plate in two along the plate it crosses. Tabs of the joint
-    alternate between the two halves, so both stay locked into the whole plate."""
+def _apply_splits(plates: list[Plate], split_tabs: dict, res: JointResult, cl: float = 0.0) -> None:
+    """Cut each split plate in two along the plate it crosses. Alternating
+    style: tabs of the joint alternate between the two halves, so both stay
+    locked into the whole plate. Shared style: every tab is cut at the middle
+    (half the clearance left as a gap), so each half keeps a short tab in every slot."""
     import copy as _copy
     lo = np.min([bbox(p.extended)[0] for p in plates], axis=0)
     hi = np.max([bbox(p.extended)[1] for p in plates], axis=0)
@@ -789,8 +831,9 @@ def _apply_splits(plates: list[Plate], split_tabs: dict, res: JointResult) -> No
             names = _SIDE_NAMES[ax] if abs(Qp.normal[ax]) > 0.9 else ("1", "2")
             nxt = []
             for shp, suf in pieces:
+                gap = cl / 4 if tabs.get("shared") else 0.0
                 for side in (1, -1):
-                    keep = common(shp, _halfspace(Qp, side, size))
+                    keep = common(shp, _halfspace(Qp, side, size, gap))
                     other = [common(shp, t) for t in tabs[-side]]
                     mine = [common(shp, t) for t in tabs[side]]
                     keep = cut_many(keep, [o for o in other if volume(o) > MIN_VOL])

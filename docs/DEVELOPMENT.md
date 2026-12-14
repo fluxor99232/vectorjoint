@@ -97,7 +97,8 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests
 * **Headless Linux:** Qt needs `libegl1 libgl1 libxkbcommon0 libfontconfig1`. The
   GUI also needs `xvfb` and the `libxcb-*` packages. Without them, label text
   silently comes out empty, because labels are made from Qt font outlines.
-* `python tests/models.py examples` regenerates `examples/*.step`.
+* `python -m tests.models examples` regenerates `examples/*.step` (only the
+  header date changes for unchanged models: don't commit those).
 
 ## 4. Architecture
 
@@ -152,6 +153,8 @@ depends on:
 | `layout.py` | Orients each part (minimum-area rectangle of its hull), packs parts with MaxRects (bottom-left), one sheet set per thickness. Places labels at the point of greatest clearance. |
 | `text.py` | Label text as polylines from Qt font outlines (Helvetica). Creates an offscreen `QGuiApplication` when needed. |
 | `export.py` | SVG and DXF writers, file names, sheet captions (§8). |
+| `export3d.py` | STEP export of the finished parts: assembled, and per sheet (`on_sheet`: plate frame, flip about y, layout xform, z = 0..t), with screw holes drilled. App: worker slot `export_step`; CLI `--step`. |
+| `examples.py` | File ▸ Open Example: `EXAMPLES` (STEP stem, title, settings), `install` copies one as a project to `~/Documents/Tabsmith Examples`. The STEP files are in `examples/` (bundled by the spec). |
 | `relief.py` | CNC corner reliefs (dogbone / T-bone) and the check for areas the tool can't reach (§8a). |
 | `screws.py` | CNC screw holes that hold parts to the spoilboard (§8b); their 3D positions (`screws_3d`). |
 | `pockets.py` | CNC pockets: which are supported, matching after reliefs, 2D pockets and sides (§8c). |
@@ -215,14 +218,21 @@ handed to exactly one owner. The invariants in §2 follow from that.
      (inserted), setback (grooved).
    * **halving:** two segments, slotted from opposite open ends, meeting at
      `halving_split`.
-   * **split:** `4k+1` segments in the pattern whole, half A, whole, half B, …,
-     whole. The tabs of the two halves alternate through one row of slots,
-     and the plate that stays whole keeps material between every slot.
+   * **split:** `Joint.split_style` from `settings.split_style` (auto) or the
+     `split_shared` override (stored as kind `split`; the worker reports
+     `split_shared` to the UI). *alternate*: `4k+1` segments in the pattern
+     whole, half A, whole, half B, …, whole; the tabs of the two halves
+     alternate through one row of slots, and the plate that stays whole keeps
+     material between every slot. *shared*: `2k+1` segments (`_split_count`),
+     whole, tab, whole, …; tab segments are `Segment.shared` and go to no
+     half: `_apply_splits` cuts every tab at the crossed plate's mid plane
+     (`_halfspace(shift=cl/4)`, a gap of half the clearance).
    * **pre-split** (`Joint.partner >= 0`): two **coplanar** plates (same plane
      and thickness) that both butt into the same plate from opposite sides.
      This is how no-overlap designs model a divider that's already cut where
-     it crosses something. It gets the same `4k+1` pattern, with tabs
-     alternating between `a` and `partner`. `find_joints` collects these from
+     it crosses something. It gets the same patterns: alternating tabs
+     between `a` and `partner`, or shared tabs, where each half loses the
+     part of the tab beyond the crossed plate's mid plane (`build`). `find_joints` collects these from
      `cop_pairs` and skips their 3-plate corners.
 7. **Cut** (`build`):
    * Each segment's piece of the core is removed from every member that
@@ -372,6 +382,7 @@ handed to exactly one owner. The invariants in §2 follow from that.
 | `mixed_box` | 6 mm + 3 mm plates (separate sheets) |
 | `recessed_shelf` | partial overlap, hole on a joint |
 | `pocket_box` | 18 mm box with pockets: grip recess deeper than half the thickness, square pocket, both sides of a plate, one open to an edge |
+| `cabinet` | the shelf in 18 mm (CNC; the hidden-dado example) |
 | `shapr_*` | geometry of the user's real Shapr3D exports (box corners, dividers; overlap / no-overlap; flush / raised bottom) |
 
 `EXPECTED` pins the plate count, joint count and joint kinds for each model.
@@ -386,6 +397,8 @@ Other tests cover:
 * split and pre-split joints (including *Flip*)
 * STEP file variants
 
+`tests/test_dado.py` hidden dados; `tests/test_split.py` the split styles;
+`tests/test_examples.py` the examples menu; `tests/test_export3d.py` the STEP export.
 `tests/test_machines.py` covers laser/CNC: threshold and per-material choice, kerf only on
 the laser, older files, per-machine sheets and spacing, file names, cache keys, CLI.
 `tests/test_app.py` drives the app offscreen: Materials tab, Settings…, Export to.

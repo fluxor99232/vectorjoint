@@ -24,7 +24,7 @@ a = Analysis(
     [os.path.join(ROOT, "packaging", "tabsmith_app.py")],
     pathex=[ROOT],
     binaries=[],
-    datas=[],
+    datas=[(os.path.join(ROOT, "examples", "*.step"), "examples")],
     hiddenimports=hidden,
     excludes=EXCLUDES,
     noarchive=False,

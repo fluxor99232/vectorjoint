@@ -312,3 +312,29 @@ def test_window_layout_is_remembered(window, tmp_path):
     finally:
         w2.thread.quit()
         w2.thread.wait(3000)
+
+
+def test_open_example_and_export_step(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from tabsmith import examples
+    monkeypatch.setattr(examples, "default_target", lambda: str(tmp_path / "Examples"))
+    w = window
+    menu = next(a.menu() for a in w.menuBar().actions()[0].menu().actions()
+                if a.menu() and a.text() == "Open Example")
+    assert [a.text() for a in menu.actions()] == [e.title for e in examples.EXAMPLES]
+    e = next(e for e in examples.EXAMPLES if e.stem == "cabinet")
+    w.open_example(e)
+    wait(w)
+    assert w.project_path == str(tmp_path / "Examples" / "cabinet" / "cabinet.tabsmith")
+    assert w.settings.cnc.t_joints == "dado"
+    assert any(j["kind"] == "dado" for j in w.payload["joints"])
+    got = []
+    w.worker.exported.connect(lambda files, err: got.append((files, err)))
+    w.act_export_step.trigger()
+    end = time.time() + 60
+    while not got and time.time() < end:
+        QApplication.processEvents()
+        time.sleep(0.02)
+    files, err = got[0]
+    assert err == "" and files[0].endswith("cabinet_cut_assembled.step")
+    assert all(os.path.exists(f) for f in files) and len(files) == 1 + len(w.payload["sheets"])

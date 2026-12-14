@@ -19,7 +19,7 @@ your laser software.
    | Edge meets edge (box corner) | **Finger joint** |
    | Edge of one plate in the middle of another (shelf in a side, divider in a floor) | **Tabs through slots**, or on the CNC optionally a **hidden dado** (the edge sits in a groove, see below) |
    | Plates cross each other (egg crate, crossing dividers) | **Cross-halving**, slots from opposite edges |
-   | A plate passes right through another, so no halving slot can open to an edge (raised bottom through dividers) | **Split**: the smaller plate is cut into two halves (e.g. *Divider (upper)* / *(lower)*) whose tabs alternate through slots in the bigger one. *Flip* splits the other plate instead. If you modelled the halves yourself (no-overlap style), they get the same alternating tabs |
+   | A plate passes right through another, so no halving slot can open to an edge (raised bottom through dividers) | **Split**: the smaller plate is cut into two halves (e.g. *Divider (upper)* / *(lower)*). *Alternating tabs* (default): the halves' full-length tabs take turns through the slots in the bigger plate. *Shared slots*: every slot holds a tab of each half, each reaching to the middle of the bigger plate. *Flip* splits the other plate instead. If you modelled the halves yourself (no-overlap style), they get the same tabs |
    | Three plates meet at a corner | Corner cube goes to one plate; the finger patterns of all three joints are arranged around it so nothing comes loose |
    Joints may be modelled either way:
    * **Butt joints** (one plate stops at the face of the other, the natural way in
@@ -37,6 +37,11 @@ your laser software.
 ## The app (macOS)
 
 * Open, or drop, a STEP file or a Tabsmith project; Finder's **Open With** works too.
+* **File ▸ Open Example**: a few designs to try (a finger-jointed box, a shelf
+  with tabs and slots, an 18 mm cabinet with hidden dados, a box with pockets,
+  an egg crate, a raised bottom through split dividers, two thicknesses). Each
+  is copied into `Documents/Tabsmith Examples` as a project with the settings
+  it shows off, so you can change and export it; an existing copy is kept.
 * **3D** view: orbit, pan, pinch-zoom, explode slider, click a part to find it
   on the sheets. Select a joint in the **Joints** list to highlight it.
 * **Sheets** view: exactly what will be exported.
@@ -44,8 +49,8 @@ your laser software.
   cuts it, **Laser** or **CNC** router. *Auto* follows the threshold in
   Tabsmith ▸ **Settings…** (by default, materials thicker than 6 mm go to the
   CNC). Each machine gets its own sheets and files, with its own settings.
-* **Joints** list: per joint, override the type (fingers, tabs, dado, halving, split, butt,
-  none), the number of segments, or flip which plate gets which fingers.
+* **Joints** list: per joint, override the type (fingers, tabs, dado, halving,
+  split with alternating tabs or shared slots, butt, none), the number of segments, or flip which plate gets which fingers.
 * **Parts** list: leave parts out, set a quantity, or set a corner priority.
 * **Sheets** list: every sheet with its machine, material, size, number of
   parts and how much of it is used. Select one to zoom to it.
@@ -55,6 +60,14 @@ your laser software.
   the cut files. *Choose…* picks a folder and file name; *Next to STEP File*
   goes back to the default (`design_cut…` beside the STEP file). It's kept
   per STEP file, or in the project. *Export As…* sets it too.
+* **File ▸ Export 3D (STEP)**: the finished parts (joints, corner reliefs,
+  pockets and screw holes cut) as STEP files, next to the cut files:
+  `design_cut_assembled.step` with every part where it is in the design, and
+  one file per sheet, named like the cut files, with the parts where they lie
+  on it (on z = 0, side A up, in the same coordinates as the DXF), e.g. for
+  CAM from 3D or a check in your CAD program. Parts are at their true size
+  (kerf compensation only changes the 2D files). Old sheet files are removed
+  as with the cut files.
 * **Settings panel**: joint settings are shared by both machines (a joint can
   connect a laser part with a CNC part). Cutting, layout and output settings
   are on a **Laser** and a **CNC** tab.
@@ -115,6 +128,7 @@ tabsmith design.step -f both --sheet 750x460 --kerf 0.1
 tabsmith design.step --watch                # re-export whenever the file changes
 tabsmith design.tabsmith                    # a saved project: its STEP file, settings and output
 tabsmith design.step --cnc-above 6 --cnc-sheet 2500x1250 --tool 6
+tabsmith design.step --step                 # also the finished parts as STEP (assembled + per sheet)
 ```
 
 `--sheet` and `--kerf` are laser settings; `--cnc-sheet` and `--tool` are CNC
@@ -134,6 +148,7 @@ tune joints in the app and batch-export from a script.
 | Tab width | Tab length in tab-and-slot joints. |
 | Finger clearance | Extra gap per side along each finger. |
 | Halving split | Where crossing slots meet (0.5 = half way). |
+| Split joints | Where a plate passes right through another and is cut in two: **Alternating tabs** (the halves take turns, full-length tabs) or **Shared slots** (each slot holds a tab of each half, meeting in the middle; half the finger clearance is left between them). |
 | 3-way corners go to | Largest part, or the part with the highest priority (Parts list). |
 | Extend butt joints | Treat plates touching another plate's face as going through it. |
 | **Laser** | |

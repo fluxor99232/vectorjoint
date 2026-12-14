@@ -20,7 +20,7 @@ PROCESS_NAMES = {"laser": "Laser", "cnc": "CNC"}
 
 @dataclass
 class JointOverride:
-    kind: str = "auto"        # auto | fingers | tabs | dado | halving | split | butt | none
+    kind: str = "auto"        # auto | fingers | tabs | dado | halving | split | split_shared | butt | none
     count: int = 0            # number of segments, 0 = automatic
     flip: bool = False        # swap which plate owns which segment
     halving_split: float = 0.5  # cross-halving: where along the joint the two slots meet (0..1)
@@ -123,6 +123,7 @@ class Settings:
     corner_owner: str = "largest"       # largest | priority  (who owns 3-way corner cubes)
     clearance: float = 0.0              # mm extra gap per side along each finger
     halving_split: float = 0.5
+    split_style: str = "alternate"      # split joints: alternate (whole tabs, alternating halves) | shared
 
     # --- machines
     cnc_above: float = 6.0              # materials thicker than this go to the CNC router by default

@@ -139,7 +139,7 @@ def _old_exports(base: str) -> list[str]:
     folder = os.path.dirname(base) or "."
     pat = re.compile(re.escape(os.path.basename(base)) +
                      r"_(laser|cnc)_[0-9.]+mm_sheet\d+of\d+_\d+x\d+mm_\d+parts?(_kerf[0-9.]+mm|_tool[0-9.]+mm)?"
-                     r"\.(svg|dxf)$")
+                     r"\.(svg|dxf|step)$")
     try:
         return [os.path.join(folder, f) for f in os.listdir(folder) if pat.fullmatch(f)]
     except OSError:

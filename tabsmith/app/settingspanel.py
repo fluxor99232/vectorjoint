@@ -105,6 +105,13 @@ JOINTS = ("Joints", [
      "Extra gap on each side of every finger, along the edge. Use kerf for press-fit tuning."),
     ("halving_split", "Halving split", lambda: _dspin(0.1, 0.9, 0.05, 2, suffix=""),
      "Where cross-halving slots meet: 0.5 = half way."),
+    ("split_style", "Split joints", lambda: _combo([("alternate", "Alternating tabs"),
+                                                     ("shared", "Shared slots")]),
+     "Where one part passes right through another (a raised bottom through a divider), the "
+     "smaller one is cut in two halves.\n"
+     "Alternating tabs: the halves take turns: every other slot holds a full-length tab of one half.\n"
+     "Shared slots: every slot holds a tab of each half, each reaching to the middle of the other "
+     "part (half the finger clearance is left as a gap between them)."),
     ("corner_owner", "3-way corners go to", lambda: _combo([("largest", "Largest part"),
                                                             ("priority", "Part priority")]),
      "Where three parts meet, one of them keeps the corner cube."),

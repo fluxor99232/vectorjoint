@@ -201,6 +201,7 @@ MODELS = {
     "mixed_box": mixed_box,
     "recessed_shelf": recessed_shelf,
     "pocket_box": pocket_box,
+    "cabinet": lambda: shelf(W=600, D=350, H=720, t=18),     # the shelf in 18 mm board (CNC)
     "shapr_nooverlap": lambda: shapr_corner(False, False),
     "shapr_overlap": lambda: shapr_corner(True, False),
     "shapr_nooverlap_raised": lambda: shapr_corner(False, True),

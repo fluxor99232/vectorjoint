@@ -33,6 +33,8 @@ def build_parser():
     ap.add_argument("--no-extend", action="store_true", help="don't extend butt joints")
     ap.add_argument("--settings", help="settings JSON (default: the project's, or the sidecar next to the STEP)")
     ap.add_argument("--watch", action="store_true", help="re-export whenever the STEP file changes")
+    ap.add_argument("--step", dest="export_step", action="store_true",
+                    help="also write the finished parts as STEP: assembled, and one file per sheet")
     ap.add_argument("-q", "--quiet", action="store_true")
     return ap
 
@@ -79,6 +81,9 @@ def run_once(a) -> int:
     out = a.output or (project.out_base() if project else os.path.splitext(a.step)[0] + "_cut")
     t = time.time()
     pl, res, files = process(a.step, s, out)
+    if a.export_step:
+        from .export3d import export_step
+        files += export_step(res.plates, res.sheets, out, s)
     if not a.quiet:
         print(f"{len(res.plates)} plates, {len(res.joints)} joints, "
               f"{len(res.sheets)} sheet(s) in {time.time() - t:.1f}s")

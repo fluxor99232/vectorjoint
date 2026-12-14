@@ -17,6 +17,7 @@ class Worker(QObject):
     progress = Signal(str, float)
     done = Signal(object)              # payload dict
     failed = Signal(str)
+    exported = Signal(object, str)     # STEP export: paths written, error ("" when it worked)
 
     def __init__(self):
         super().__init__()
@@ -48,6 +49,20 @@ class Worker(QObject):
             h = p.thickness / 2 + 0.3            # stick out a little, so they show on both faces
             out.append((pos[idx], cylinders(pts, p.normal, s.cnc.screw_diameter / 2, -h, h), s.cnc.drill_color))
         return out
+
+    @Slot(str, object)
+    def export_step(self, base, settings_dict):
+        """Write the finished parts as STEP (assembled + one file per sheet), from the last run."""
+        try:
+            from ..export3d import export_step
+            res = self.pipeline.result
+            if res is None or not res.plates:
+                raise RuntimeError("nothing to export yet")
+            self.progress.emit("Writing STEP files", 0.5)
+            files = export_step(res.plates, res.sheets, base, Settings.from_dict(settings_dict))
+            self.exported.emit(files, "")
+        except Exception as e:
+            self.exported.emit([], str(e) or type(e).__name__)
 
     @Slot(object)
     def run(self, settings_dict):
@@ -83,7 +98,9 @@ class Worker(QObject):
                 "plates": [{"index": p.index, "name": p.name, "thickness": p.thickness,
                             "size": sizes.get(p.index), "warnings": list(p.warnings)} for p in res.plates],
                 "skipped": list(res.skipped),
-                "joints": [{"key": j.key, "a": j.a, "b": j.b, "kind": j.kind, "auto_kind": j.auto_kind,
+                "joints": [{"key": j.key, "a": j.a, "b": j.b,
+                            "kind": "split_shared" if j.kind == "split" and j.split_style == "shared" else j.kind,
+                            "auto_kind": j.auto_kind,
                             "count": len(j.segments), "length": j.length, "notes": list(j.notes),
                             "name_a": res.plates[j.a].name, "name_b": res.plates[j.b].name}
                            for j in res.joints],
@@ -98,7 +115,6 @@ class Worker(QObject):
                 "warnings": self.pipeline.all_warnings(),
                 "settings": settings_dict,
             }
-            self.progress.emit("", 1.0)
             self.done.emit(payload)
         except Exception as e:
             self.failed.emit(f"{e}\n\n{traceback.format_exc()}")

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QTableWidget, QTableWidgetItem, QTabWidget, QToolBar, QToolButton,
                                QVBoxLayout, QWidget)
 
-from .. import __version__
+from .. import __version__, examples
 from ..export import export_all
 from ..project import EXTENSION as PROJECT_EXT, Project, is_project_path
 from ..settings import PROCESS_NAMES, JointOverride, PartOverride, Settings, sidecar_path
@@ -29,7 +29,8 @@ PROJECT_FILTER = f"Tabsmith projects (*{PROJECT_EXT})"
 OPEN_FILTER = f"Projects and STEP files (*{PROJECT_EXT} *.step *.stp *.STEP *.STP);;{PROJECT_FILTER};;{STEP_FILTER}"
 OPENABLE = (PROJECT_EXT, ".step", ".stp")
 KIND_ITEMS = [("auto", "Auto"), ("fingers", "Fingers"), ("tabs", "Tabs"), ("dado", "Dado"),
-              ("halving", "Halving"), ("split", "Split"), ("butt", "Butt"), ("none", "Leave as is")]
+              ("halving", "Halving"), ("split", "Split · alternating"),
+              ("split_shared", "Split · shared slots"), ("butt", "Butt"), ("none", "Leave as is")]
 KIND_NAMES = dict(KIND_ITEMS)
 
 HELP_TEXT = """
@@ -63,6 +64,7 @@ two-finger scroll orbits and shift + scroll pans. Double-click fits the view. Cl
 class MainWindow(QMainWindow):
     requestLoad = Signal(str)
     requestRun = Signal(object)
+    requestStep = Signal(str, object)   # base path, settings dict
 
     def __init__(self):
         super().__init__()
@@ -91,6 +93,8 @@ class MainWindow(QMainWindow):
         self.worker.done.connect(self._on_done)
         self.worker.failed.connect(self._on_failed)
         self.worker.progress.connect(self._on_progress)
+        self.requestStep.connect(self.worker.export_step)
+        self.worker.exported.connect(self._on_step_exported)
         self.thread.start()
 
         self.watcher = QFileSystemWatcher(self)
@@ -139,6 +143,9 @@ class MainWindow(QMainWindow):
         self.act_reload = A("Reload", self.reload, QKeySequence("Ctrl+R"), "view-refresh")
         self.act_export = A("Export", self.export_quick, QKeySequence("Ctrl+E"), "document-save")
         self.act_export_as = A("Export As…", self.export_as, QKeySequence("Ctrl+Shift+E"))
+        self.act_export_step = A("Export 3D (STEP)", self.export_step)
+        self.act_export_step.setToolTip("The finished parts as STEP files, next to the cut files: the "
+                                        "assembled model, and one file per sheet with the parts laid out")
         self.act_reveal = A("Show in Finder" if sys.platform == "darwin" else "Show Folder", self.reveal)
         self.act_watch = A("Watch File", None)
         self.act_watch.setCheckable(True)
@@ -367,6 +374,13 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_open)
         self.recent_menu = m.addMenu("Open Recent")
         self._refresh_recent()
+        ex = m.addMenu("Open Example")
+        ex.setToolTipsVisible(True)
+        for e in examples.available():
+            a = ex.addAction(e.title)
+            a.setToolTip(e.about)
+            a.triggered.connect(lambda _=False, e=e: self.open_example(e))
+        ex.setEnabled(bool(ex.actions()))
         m.addSeparator()
         m.addAction(self.act_save)
         m.addAction(self.act_save_as)
@@ -376,6 +390,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_export)
         m.addAction(self.act_export_as)
+        m.addAction(self.act_export_step)
         m.addAction(self.act_autoexport)
         m.addAction(self.act_reveal)
         m = mb.addMenu("&Edit")
@@ -397,6 +412,15 @@ class MainWindow(QMainWindow):
         m.addAction(about)
 
     # ------------------------------------------------------------------ files
+
+    def open_example(self, example):
+        """Copy an example into ~/Documents/Tabsmith Examples (kept if it's already there) and open it."""
+        try:
+            path = examples.install(example, base=self._default_settings())
+        except OSError as e:
+            QMessageBox.warning(self, "Tabsmith", f"Couldn't copy the example:\n{e}")
+            return
+        self.open_file(path)
     def open_dialog(self):
         start = os.path.dirname(self.project_path or self.path) if self.path else \
             self.qs.value("lastdir", os.path.expanduser("~"))
@@ -715,7 +739,7 @@ class MainWindow(QMainWindow):
 
     def _update_enabled(self):
         has = self.payload is not None
-        for a in (self.act_export, self.act_export_as, self.act_reveal, self.act_fit, self.act_reset):
+        for a in (self.act_export, self.act_export_as, self.act_export_step, self.act_reveal, self.act_fit, self.act_reset):
             a.setEnabled(has)
         self.act_reload.setEnabled(bool(self.path))
         self.act_save.setEnabled(bool(self.path))
@@ -1061,6 +1085,20 @@ class MainWindow(QMainWindow):
         self._last_export = files
         folder = os.path.dirname(files[0]) if files else ""
         self._status(f"Exported {len(files)} file{'s' if len(files) != 1 else ''} to {folder}")
+
+    def export_step(self):
+        if not self.payload:
+            return
+        self._status("Writing STEP files…")
+        self.requestStep.emit(self._out_base(), self.settings.to_dict())
+
+    def _on_step_exported(self, files, error):
+        if error:
+            QMessageBox.warning(self, "STEP export failed", error)
+            return
+        self._last_export = list(files)
+        folder = os.path.dirname(files[0]) if files else ""
+        self._status(f"Exported {len(files)} STEP file{'s' if len(files) != 1 else ''} to {folder}")
 
     def reveal(self):
         files = self._last_export
