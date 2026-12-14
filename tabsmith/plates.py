@@ -186,12 +186,54 @@ def auto_name(plates: list, generic: set) -> None:
             # horizontal plate is the bottom even when it is raised
             edge = 0.5 if ax == 2 else 0.25
             names.append(low if f < edge and p is ps[0] else high if f > 1 - edge and p is ps[-1] else mid)
-        # several plates with the same role get numbers
-        for role in set(names):
-            idx = [i for i, n in enumerate(names) if n == role]
-            for k, i in enumerate(idx):
-                nm = role if len(idx) == 1 else f"{role} {k + 1}"
-                while nm in taken:
-                    nm += "'"
-                ps[i].name = nm
-                taken.add(nm)
+        # coplanar plates with the same role are pieces of one (e.g. a divider modelled in
+        # halves): they share a name plus where they sit; separate plates get numbers
+        clusters: list[tuple[str, list]] = []
+        for p, role in zip(ps, names):
+            for r, members in clusters:
+                if r == role and abs(pos(members[0]) - pos(p)) < 0.05:
+                    members.append(p)
+                    break
+            else:
+                clusters.append((role, [p]))
+        for role in dict.fromkeys(r for r, _ in clusters):
+            cl = [m for r, m in clusters if r == role]
+            for k, members in enumerate(cl):
+                base = role if len(cl) == 1 else f"{role} {k + 1}"
+                sufs = _piece_suffixes(members, ax) if len(members) > 1 else [""]
+                for p, suf in zip(members, sufs):
+                    nm = f"{base} ({suf})" if suf else base
+                    while nm in taken:
+                        nm += "'"
+                    p.name = nm
+                    taken.add(nm)
+
+
+_SIDES = {0: ("left", "right"), 1: ("front", "back"), 2: ("lower", "upper")}
+
+
+def _piece_suffixes(members: list, normal_axis: int) -> list[str]:
+    """'front, upper' etc. for pieces of one plate; numbers if position doesn't tell them apart."""
+    from .occ import bbox
+    boxes = [bbox(p.original) for p in members]
+    parts = [[] for _ in members]
+    for k in (2, 1, 0):
+        if k == normal_axis:
+            continue
+        cen = [(b[0][k] + b[1][k]) / 2 for b in boxes]
+        m = sum(cen) / len(cen)
+        low = [i for i, c in enumerate(cen) if c < m]
+        high = [i for i, c in enumerate(cen) if c >= m]
+        if not low or not high:
+            continue
+        if max(boxes[i][1][k] for i in low) <= min(boxes[i][0][k] for i in high) + 0.05:
+            for i in low:
+                parts[i].append(_SIDES[k][0])
+            for i in high:
+                parts[i].append(_SIDES[k][1])
+    # front/back before upper/lower reads better
+    order = {"left": 0, "right": 0, "front": 1, "back": 1, "lower": 2, "upper": 2}
+    out = [", ".join(sorted(ps, key=order.get)) for ps in parts]
+    if len(set(out)) < len(out) or not all(out):
+        out = [str(i + 1) for i in range(len(members))]
+    return out

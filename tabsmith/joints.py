@@ -95,6 +95,7 @@ class Joint:
     open_a: tuple = (True, True)       # plate a has no material beyond s0 / s1
     open_b: tuple = (True, True)
     split: int = -1                    # split joints: index of the plate that is cut in two
+    partner: int = -1                  # pre-split joints: second half (coplanar with a), b is crossed
 
     @property
     def length(self) -> float:
@@ -183,6 +184,7 @@ def find_joints(plates: list[Plate], settings: Settings) -> JointResult:
     shapes = {p.index: p.extended for p in plates}
     boxes = {p.index: bbox(shapes[p.index]) for p in plates}
     raw_pairs = []   # (i, j, piece)
+    cop_pairs = []   # (i, j, piece) of coplanar plates
 
     n = len(plates)
     for ii in range(n):
@@ -195,6 +197,12 @@ def find_joints(plates: list[Plate], settings: Settings) -> JointResult:
             if not pieces:
                 continue
             if A.parallel_to(B):
+                if _coplanar(A, B):
+                    # two halves of one plate, modelled separately, butting into the same
+                    # plate from both sides: handled below as a split joint
+                    for pc in pieces:
+                        cop_pairs.append((A.index, B.index, pc))
+                    continue
                 warnings.append(f"'{A.name}' and '{B.name}' are parallel and overlap - "
                                 "they will both be cut as drawn")
                 continue
@@ -217,6 +225,8 @@ def find_joints(plates: list[Plate], settings: Settings) -> JointResult:
                     if volume(cs) <= MIN_VOL:
                         continue
                     group = frozenset((i, j, p.index))
+                    if any(frozenset((x, y)) <= group for x, y, _ in cop_pairs):
+                        continue    # belongs to a pre-split joint
                     cen = centroid(cs)
                     if not any(k.plates == group and np.linalg.norm(k.center - cen) < 1e-3 for k in corners):
                         corners.append(Corner(group, cs, _corner_owner(group, plates, settings), cen))
@@ -242,7 +252,49 @@ def find_joints(plates: list[Plate], settings: Settings) -> JointResult:
             key += f" #{seen[(i, j)]}"
         jt = _analyse(key, A, B, core, shapes, plates, corners)
         joints.append(jt)
+
+    # halves of a plate meeting inside a crossing plate
+    pcount: dict[tuple, int] = {}
+    pending = []
+    for i, j, pc in cop_pairs:
+        pbox = bbox(pc)
+        for Q in plates:
+            if Q.index in (i, j) or Q.parallel_to(plates[i]) or not bbox_overlap(pbox, boxes[Q.index]):
+                continue
+            region = common(pc, shapes[Q.index])
+            if volume(region) <= MIN_VOL:
+                continue
+            others = [shapes[p.index] for p in plates if p.index not in (i, j, Q.index)
+                      and bbox_overlap(pbox, boxes[p.index])]
+            core = cut_many(region, others) if others else region
+            for cs in solids(core):
+                if volume(cs) > MIN_VOL:
+                    pending.append((i, j, Q.index, cs))
+                    pcount[(i, j, Q.index)] = pcount.get((i, j, Q.index), 0) + 1
+    pseen: dict[tuple, int] = {}
+    for i, j, q, cs in pending:
+        A1, A2, Q = plates[i], plates[j], plates[q]
+        pseen[(i, j, q)] = pseen.get((i, j, q), 0) + 1
+        n1, n2 = sorted([A1.name, A2.name])
+        key = f"{n1} + {n2} | {Q.name}"
+        if pcount[(i, j, q)] > 1:
+            key += f" #{pseen[(i, j, q)]}"
+        d = unit(np.cross(A1.normal, Q.normal))
+        vs = vertices(cs)
+        proj = vs @ d
+        s0, s1 = float(proj.min()), float(proj.max())
+        c = centroid(cs)
+        c = c + d * ((s0 + s1) / 2 - float(c @ d))
+        joints.append(Joint(key=key, a=i, b=q, region=cs, direction=d, s0=s0, s1=s1, center=c,
+                            edge_a=True, edge_b=False, auto_kind="split", partner=j))
     return JointResult(joints, corners, warnings)
+
+
+def _coplanar(A: Plate, B: Plate, tol: float = 0.05) -> bool:
+    if abs(A.thickness - B.thickness) > tol:
+        return False
+    sa = 1.0 if float(np.dot(A.normal, B.normal)) > 0 else -1.0
+    return abs(A.mid - sa * B.mid) < tol
 
 
 def _halving_options(jt: Joint) -> tuple[bool, bool]:
@@ -365,6 +417,32 @@ def segment_joint(jt: Joint, plates: list[Plate], settings: Settings) -> None:
         jt.segments = [Segment(jt.s0, jt.s1, owner)]
         return
 
+    if jt.partner >= 0:
+        # a, partner: the two halves; b: the plate they meet in
+        jt.segments = []
+        if kind == "none":
+            return
+        if kind != "split":
+            jt.kind = "butt"
+            jt.segments = [Segment(jt.s0, jt.s1, b)]
+            return
+        h1, h2 = (jt.partner, a) if ov.flip else (a, jt.partner)
+        w = settings.tab_for(max(tmax, plates[jt.partner].thickness))
+        min_seg = max(2.0, 0.8 * tmin)
+        n = ov.count if ov.count > 0 else max(1, round(L / w))
+        n = max(5, 4 * round((n - 1) / 4) + 1)
+        while n > 5 and L / n < min_seg:
+            n -= 4
+        step = L / n
+        half = h1
+        for k in range(n):
+            if k % 2 == 0:
+                owner = b
+            else:
+                owner, half = half, (h2 if half == h1 else h1)
+            jt.segments.append(Segment(jt.s0 + k * step, jt.s0 + (k + 1) * step, owner))
+        return
+
     if kind == "split":
         jt.segments = []
         if jt.split not in (a, b):
@@ -485,6 +563,8 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
     promote_splits(res.joints)
     split_of: dict[tuple, int] = {}
     for jt in res.joints:
+        if jt.partner >= 0:
+            continue
         if (settings.joint(jt.key).kind if settings.joint(jt.key).kind != "auto" else jt.auto_kind) != "split":
             continue
         pair = (jt.a, jt.b)
@@ -509,13 +589,16 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
         if not jt.segments:
             continue
         size = 4 * max(plates[jt.a].thickness, plates[jt.b].thickness) + 10
+        members = [jt.a, jt.b] + ([jt.partner] if jt.partner >= 0 else [])
         for sg in jt.segments:
-            loser = jt.b if sg.owner == jt.a else jt.a
+            losers = [m for m in members if m != sg.owner]
+            loser = losers[0]
             lo = sg.s0 - (cl / 2 if sg.s0 > jt.s0 + 1e-6 else 0)
             hi = sg.s1 + (cl / 2 if sg.s1 < jt.s1 - 1e-6 else 0)
             piece = common(jt.region, _slab(jt, lo, hi, size))
             if volume(piece) > MIN_VOL:
-                removals[loser].append(piece)
+                for m in losers:
+                    removals[m].append(piece)
                 if sg.side:
                     split_tabs.setdefault((sg.owner, loser), {1: [], -1: []})[sg.side].append(piece)
     for k in res.corners:

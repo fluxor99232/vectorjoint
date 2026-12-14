@@ -38,7 +38,8 @@ of another becomes <b>tabs through slots</b>. Edge-to-edge corners become <b>fin
 Corners where three plates meet are handled automatically.</li>
 <li>If a plate passes <b>right through</b> another so that no halving slot could open to an edge
 (a raised bottom through the dividers), the smaller plate is <b>split</b> into two halves whose tabs
-alternate through slots in the bigger one. Choose <i>Flip</i> on that joint to split the other plate instead.</li>
+alternate through slots in the bigger one. Choose <i>Flip</i> on that joint to split the other plate instead.
+If you model the halves yourself, they get the same alternating tabs.</li>
 <li>Bodies you rename in Shapr3D keep their names; unnamed ones ("Body 01") are named from
 their position (Bottom, Back, Left, Shelf, Divider...). Names become the engraved labels and
 keep your per-joint settings across re-exports.</li>

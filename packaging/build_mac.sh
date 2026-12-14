@@ -52,18 +52,25 @@ echo "==> app bundle"
 rm -rf build/pyinstaller dist/Tabsmith dist/Tabsmith.app
 "$VENV/bin/pyinstaller" --noconfirm --clean --workpath build/pyinstaller --distpath dist packaging/Tabsmith.spec
 
+# Sign a clean copy outside the project: files on an iCloud-synced Desktop (or unpacked
+# from a download) carry Finder metadata that codesign refuses ("detritus not allowed").
+echo "==> signing"
+STAGE="$(mktemp -d)"
+ditto --norsrc --noextattr --noacl dist/Tabsmith.app "$STAGE/Tabsmith.app"
+xattr -cr "$STAGE/Tabsmith.app"
 # ad-hoc signature so Apple Silicon will run it (use your Developer ID to distribute)
-codesign --force --deep --sign "${TABSMITH_SIGN_ID:--}" dist/Tabsmith.app
+codesign --force --deep --sign "${TABSMITH_SIGN_ID:--}" "$STAGE/Tabsmith.app"
+codesign --verify --deep "$STAGE/Tabsmith.app"
 
 echo "==> disk image"
 rm -f dist/Tabsmith.dmg
-STAGE="$(mktemp -d)"
-cp -R dist/Tabsmith.app "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname Tabsmith -srcfolder "$STAGE" -ov -format UDZO dist/Tabsmith.dmg >/dev/null
+rm -rf dist/Tabsmith.app
+ditto "$STAGE/Tabsmith.app" dist/Tabsmith.app
 rm -rf "$STAGE"
 
 echo
 echo "Done: dist/Tabsmith.app and dist/Tabsmith.dmg"
-echo "Drag dist/Tabsmith.app into Applications, or run: open dist/Tabsmith.dmg"
+echo "Install: open dist/Tabsmith.dmg and drag Tabsmith into Applications."
 echo "Command line: dist/Tabsmith.app/Contents/MacOS/Tabsmith cli design.step --watch"

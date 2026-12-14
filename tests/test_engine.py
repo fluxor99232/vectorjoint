@@ -48,6 +48,8 @@ EXPECTED = {
     "shapr_overlap_raised": (3, 4, {"fingers": 2, "tabs": 2}),
     "shapr_dividers": (5, 12, {"fingers": 5, "tabs": 6, "halving": 1}),
     "shapr_dividers_raised": (7, 16, {"fingers": 2, "tabs": 8, "halving": 2, "split": 4}),
+    "shapr_dividers_nooverlap": (6, 9, {"fingers": 3, "tabs": 5, "split": 1}),
+    "shapr_dividers_nooverlap_raised": (9, 12, {"fingers": 1, "tabs": 6, "split": 5}),
 }
 
 
@@ -232,3 +234,19 @@ def test_plate_through_plate_is_split(step_files):
     for i, a in enumerate(res2.plates):
         for b in res2.plates[i + 1:]:
             assert volume(common(a.shape, b.shape)) < 1e-2, (a.name, b.name)
+
+
+def test_pieces_modelled_separately_interlock(step_files):
+    """Divider pieces modelled separately (no-overlap style) butt into the same plate
+    from both sides: their tabs alternate through one row of slots."""
+    pl, res, s = run(step_files["shapr_dividers_nooverlap_raised"])
+    names = {p.name for p in res.plates}
+    assert {"Divider (upper)", "Divider (lower)", "Partition (front, upper)",
+            "Partition (back, lower)", "Bottom", "Back", "Right"} <= names, names
+    for jt in res.joints:
+        if jt.kind != "split":
+            continue
+        owners = [sg.owner for sg in jt.segments]
+        assert owners[0] == owners[-1] == jt.b
+        assert jt.a in owners and jt.partner in owners
+    assert not pl.all_warnings()

@@ -152,6 +152,28 @@ def shapr_dividers(raised=False):
             ("Body 01", box(-200, -100, z0, 200, 100, z0 + 3))]
 
 
+def shapr_dividers_nooverlap(raised=False):
+    """The same box modelled without overlaps, the way Shapr3D users do it: walls stop
+    at each other's faces and the dividers are already cut into pieces where they meet
+    (front and back partition; with a raised bottom also upper and lower halves)."""
+    if not raised:
+        return [("Body 01 (1)", box(-200, -3, 3, 197, 0, 100)),
+                ("Body 01", box(-200, 97, 0, 200, 100, 100)),
+                ("Body 01 (1)", box(-43, 0, 3, -40, 97, 100)),
+                ("Body 01 (1)", box(-43, -100, 3, -40, -3, 100)),
+                ("Body 01", box(197, -100, 0, 200, 97, 100)),
+                ("Body 01", box(-200, -100, 0, 197, 97, 3))]
+    return [("Body 01 (1)", box(-200, -3, 43, 197, 0, 100)),
+            ("Body 01 (1)", box(-200, -3, 0, 197, 0, 40)),
+            ("Body 01", box(-200, 97, 0, 200, 100, 100)),
+            ("Body 01 (1)", box(-43, 0, 43, -40, 97, 100)),
+            ("Body 01 (1)", box(-43, -100, 0, -40, -3, 40)),
+            ("Body 01 (1)", box(-43, 0, 0, -40, 97, 40)),
+            ("Body 01 (1)", box(-43, -100, 43, -40, -3, 100)),
+            ("Body 01", box(197, -100, 0, 200, 97, 100)),
+            ("Body 01", box(-200, -100, 40, 197, 97, 43))]
+
+
 MODELS = {
     "butt_box": butt_box,
     "overlap_box": overlap_box,
@@ -167,6 +189,8 @@ MODELS = {
     "shapr_overlap_raised": lambda: shapr_corner(True, True),
     "shapr_dividers": lambda: shapr_dividers(False),
     "shapr_dividers_raised": lambda: shapr_dividers(True),
+    "shapr_dividers_nooverlap": lambda: shapr_dividers_nooverlap(False),
+    "shapr_dividers_nooverlap_raised": lambda: shapr_dividers_nooverlap(True),
 }
 
 

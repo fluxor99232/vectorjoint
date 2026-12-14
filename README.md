@@ -19,7 +19,7 @@ your laser software.
    | Edge meets edge (box corner) | **Finger joint** |
    | Edge of one plate in the middle of another (shelf in a side, divider in a floor) | **Tabs through slots** |
    | Plates cross each other (egg crate, crossing dividers) | **Cross-halving**, slots from opposite edges |
-   | A plate passes right through another, so no halving slot can open to an edge (raised bottom through dividers) | **Split**: the smaller plate is cut into two halves (e.g. *Divider (upper)* / *(lower)*) whose tabs alternate through slots in the bigger one. *Flip* splits the other plate instead |
+   | A plate passes right through another, so no halving slot can open to an edge (raised bottom through dividers) | **Split**: the smaller plate is cut into two halves (e.g. *Divider (upper)* / *(lower)*) whose tabs alternate through slots in the bigger one. *Flip* splits the other plate instead. If you modelled the halves yourself (no-overlap style), they get the same alternating tabs |
    | Three plates meet at a corner | Corner cube goes to one plate; the finger patterns of all three joints are arranged around it so nothing comes loose |
    Joints may be modelled either way:
    * **Butt joints** (one plate stops at the face of the other, the natural way in
