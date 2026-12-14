@@ -149,7 +149,10 @@ tune joints in the app and batch-export from a script.
 | Part spacing / margin | Default 10 mm each. |
 | Corner reliefs | **Dogbone** (default): a tool-sized circle on each inside corner's bisector. **T-bone**: the circle extends the longer wall, so that wall stays straight. **None**: corners stay rounded by the tool. |
 | Relief at | **Joint corners** (default): only corners of fingers, slots and notches. **All inside corners**: decorative cutouts too. |
-| Format | DXF by default, without engraved names. Outside cuts and inside cuts (holes, slots) are on separate layers `CUT_OUTSIDE` and `CUT_INSIDE`, each with its own colour. |
+| Screw holes | Off by default. Drill holes in every part, to screw the sheet to the spoilboard before cutting: parts stay held down without tabs. Layer `DRILL` (circles). See below. |
+| Drill diameter / Distance to cuts / Spacing | Hole size (default 4 mm); minimum distance from a hole's edge to any cut (default 8 mm); roughly the largest distance between screws on big parts (default 300 mm). |
+| Format | DXF by default, without engraved names. |
+| Inside cuts on their own layer | On (default): outlines on `CUT_OUTSIDE`, holes and slots on `CUT_INSIDE`, each with its own colour. Off: everything on `CUT`. |
 
 Joint settings and *Thickness tolerance* are shared by both machines; layout
 and output settings exist once per machine.
@@ -181,6 +184,21 @@ Edge cases:
 * A slot exactly as wide as the tool gets reliefs on both ends.
 * Arcs and round holes tighter than the tool are reported the same way.
 * If reliefs would cut a part in pieces, they are left out and the Issues tab says so.
+
+**Screw holes (CNC).** Drill the `DRILL` layer first, screw the sheet to the
+spoilboard through the holes, then cut: every part stays held down after its
+outline is cut, so no holding tabs to clean up. Tabsmith places them per part:
+
+* only where the hole keeps *Distance to cuts* from the outline and from every
+  hole and slot;
+* at least two per part, spread evenly over it (symmetric parts get symmetric
+  holes, an L-shape one per arm);
+* more on big parts, until no point of the part is more than about
+  *Spacing* / 1.4 from a screw (a grid of roughly *Spacing*);
+* parts too narrow for even one hole, or with room for only one, are listed in
+  the Issues tab; hold those down another way.
+
+The Sheets preview shows the holes in the drill colour.
 
 ## LightBurn
 

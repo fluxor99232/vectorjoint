@@ -10,6 +10,7 @@ from . import relief as R
 from .flatten import Part2D, flatten
 from .layout import Sheet, layout, place_label
 from .plates import Plate, analyse_solid, auto_name
+from .screws import add_screws
 from .settings import PROCESS_NAMES, PROCESSES, Settings
 from .stepio import read_step
 
@@ -20,7 +21,7 @@ MACHINE_KEYS = {"cnc_above", "materials", "laser", "cnc"}
 FLATTEN_KEYS = {"kerf", "kerf_in", "kerf_table"}                 # per machine
 RELIEF_KEYS = {"relief", "relief_corners", "tool_diameter"}      # CNC: change the 3D parts
 OUTPUT_KEYS = {"draw_sheet_outline", "output_format", "sheet_info", "cut_color", "engrave_color",
-               "outline_color", "info_color", "inside_color"}                # per machine
+               "outline_color", "info_color", "inside_color", "inside_layer", "drill_color"}                # per machine
 
 
 @dataclass
@@ -194,6 +195,8 @@ class Pipeline:
             if any(sh.process == "cnc" for sh in sheets) and s.cnc.tool_diameter > 0 and s.cnc.relief == "none":
                 lw.append(f"CNC: corner reliefs are off, so inside corners come out rounded by the "
                           f"{s.cnc.tool_diameter:g} mm tool and fingers and slots won't close fully.")
+            if s.cnc.screws:
+                lw += add_screws(sheets, s)
             res.sheets = sheets
             res.layout_warnings = lw
             self._layout_key = lk

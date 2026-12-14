@@ -252,6 +252,19 @@ def test_relief_and_colour_settings(window):
     assert "laser.file_per_sheet" not in w.panel.widgets
 
 
+def test_screw_hole_settings(window):
+    w = window
+    box = w.panel.widgets["cnc.screws"]
+    assert not box.isChecked() and not w.panel.widgets["cnc.screw_diameter"].isEnabled()
+    box.setChecked(True)
+    assert w.panel.widgets["cnc.screw_diameter"].isEnabled() and w.panel.widgets["cnc.drill_color"].isEnabled()
+    w.panel.widgets["cnc.screw_diameter"].setValue(5)
+    w.panel.widgets["cnc.inside_layer"].setChecked(False)
+    assert not w.panel.widgets["cnc.inside_color"].isEnabled()
+    w.panel.apply(w.settings)
+    assert w.settings.cnc.screws and w.settings.cnc.screw_diameter == 5 and not w.settings.cnc.inside_layer
+
+
 def test_toolbar_cannot_be_hidden(window):
     from PySide6.QtWidgets import QToolBar
     w = window

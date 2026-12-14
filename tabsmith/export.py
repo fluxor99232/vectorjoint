@@ -22,7 +22,8 @@ from .settings import PROCESS_NAMES
 from .text import text_polylines
 
 DEFAULT_COLORS = {"cut_color": "#ff0000", "engrave_color": "#0000ff",
-                  "outline_color": "#a0a0a0", "info_color": "#00a000", "inside_color": "#ff8000"}
+                  "outline_color": "#a0a0a0", "info_color": "#00a000", "inside_color": "#ff8000",
+                  "drill_color": "#ff00ff"}
 
 
 def _color(settings, name):
@@ -54,7 +55,7 @@ def _is_circle(loop):
 
 def _cut_layers(sh, settings):
     """[(layer name, colour, loops)] for a sheet's cut lines."""
-    if getattr(sh, "process", "laser") != "cnc":
+    if getattr(sh, "process", "laser") != "cnc" or not getattr(settings, "inside_layer", True):
         return [("CUT", _color(settings, "cut_color"), [lp for pl in sh.parts for lp in pl.loops])]
     outer, inner = [], []
     for pl in sh.parts:
@@ -62,6 +63,13 @@ def _cut_layers(sh, settings):
         inner += pl.loops[pl.outer_count:]
     return [("CUT_OUTSIDE", _color(settings, "cut_color"), outer),
             ("CUT_INSIDE", _color(settings, "inside_color"), inner)]
+
+
+def _drill(sh, settings):
+    """(radius, [(x, y)]) of the sheet's screw holes, or None when they're off."""
+    if getattr(sh, "process", "laser") != "cnc" or not getattr(settings, "screws", False):
+        return None
+    return getattr(settings, "screw_diameter", 4.0) / 2, [c for pl in sh.parts for c in getattr(pl, "screws", [])]
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +165,12 @@ def write_dxf(sheets: list[Sheet], path: str, settings, gap: float = 20.0, infos
                     continue
                 msp.add_lwpolyline([(x + ox, y, 0, 0, b) for x, y, b in lp], format="xyseb", close=True,
                                    dxfattribs=layer(name, col))
+        drill = _drill(sh, settings)
+        if drill:
+            r, centres = drill
+            attrs = layer("DRILL", _color(settings, "drill_color"))
+            for x, y in centres:
+                msp.add_circle((x + ox, y), r, dxfattribs=dict(attrs))
         for pl in sh.parts:
             for poly in _label_polys(pl, settings):
                 msp.add_lwpolyline([(x + ox, y) for x, y in poly], close=True,
@@ -236,6 +250,12 @@ def sheet_svg(sheets: list[Sheet], settings, gap: float = 20.0, infos=None) -> s
                 continue
             out.append(f'<g id="{name}" fill="none" stroke="{col}" stroke-width="0.1">')
             out.extend(f'<path d="{_svg_loop(lp, H, ox)}"/>' for lp in loops)
+            out.append("</g>")
+        drill = _drill(sh, settings)
+        if drill and drill[1]:
+            r, centres = drill
+            out.append(f'<g id="DRILL" fill="none" stroke="{_color(settings, "drill_color")}" stroke-width="0.1">')
+            out.extend(f'<circle cx="{_f(x + ox)}" cy="{_f(H - y)}" r="{_f(r)}"/>' for x, y in centres)
             out.append("</g>")
         eng = []
         for pl in sh.parts:

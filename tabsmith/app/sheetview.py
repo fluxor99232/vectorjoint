@@ -121,6 +121,16 @@ class SheetView(QGraphicsView):
                     bad.setZValue(3)
                     bad.setToolTip(f"{pl.part.name}: the tool can't reach this area (see Issues)")
                     self._items.append(bad)
+                if pl.screws and getattr(ms, "screws", False):
+                    r = ms.screw_diameter / 2
+                    sp = QPainterPath()
+                    for x, y in pl.screws:
+                        sp.addEllipse(x + ox - r, H - y - r, 2 * r, 2 * r)
+                    col = QColor(getattr(ms, "drill_color", "#ff00ff"))
+                    dr = sc.addPath(sp, QPen(col, 0), QBrush(col))
+                    dr.setZValue(4)
+                    dr.setToolTip(f"{pl.part.name}: {len(pl.screws)} screw holes, ⌀ {ms.screw_diameter:g} mm")
+                    self._items.append(dr)
                 self.items_by_plate.setdefault(pl.part.plate_index, []).append(item)
                 if ms.labels and pl.label_size > 0:
                     polys = text_polylines(pl.part.name, pl.label_size, *pl.label_pos, angle=pl.label_angle)

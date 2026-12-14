@@ -153,6 +153,7 @@ depends on:
 | `text.py` | Label text as polylines from Qt font outlines (Helvetica). Creates an offscreen `QGuiApplication` when needed. |
 | `export.py` | SVG and DXF writers, file names, sheet captions (§8). |
 | `relief.py` | CNC corner reliefs (dogbone / T-bone) and the check for areas the tool can't reach (§8a). |
+| `screws.py` | CNC screw holes that hold parts to the spoilboard (§8b). |
 | `settings.py` | `Settings` dataclass: shared joint settings, `laser: LaserSettings` and `cnc: CncSettings` (both `MachineSettings`), `materials` (thickness → machine), per-joint/per-part overrides, sidecar JSON. |
 | `project.py` | `.tabsmith` project files: linked STEP path (relative, with an absolute fallback), `Settings`, output base. |
 | `cli.py` | Command line, including `--watch`. |
@@ -308,7 +309,8 @@ handed to exactly one owner. The invariants in §2 follow from that.
   | Layer | Colour | LightBurn layer |
   |---|---|---|
   | `CUT` (laser) / `CUT_OUTSIDE` (CNC) | `#FF0000` | 02 |
-  | `CUT_INSIDE` (CNC: holes, slots) | `#FF8000` | |
+  | `CUT_INSIDE` (CNC: holes, slots; `inside_layer`, else on `CUT`) | `#FF8000` | |
+  | `DRILL` (CNC screw holes, circles) | `#FF00FF` | |
   | `ENGRAVE` (part names) | `#0000FF` | 01 |
   | `SHEET` outline (optional) | `#A0A0A0` | must be set to Output off |
   | `INFO` sheet description (optional) | `#00A000` | must be set to Output off |
@@ -448,13 +450,33 @@ Don't commit user exports.
   joint and the largest tool that would fit.
 * **Tests:** `tests/test_relief.py`, including the 3 mm slot / 6 mm tool case.
 
+## 8b. CNC screw holes (`screws.py`)
+
+* Placed after layout, on each placed part's loops in sheet coordinates (so
+  rotation needs no extra handling), in the layout stage: the screw settings
+  are layout settings, so changing them never redoes joints, reliefs or
+  flattening. Result: `Placed.screws` (centres); warnings go to
+  `layout_warnings`.
+* Pure numpy, no OCC: a grid (at most `MAX_GRID_POINTS`, step ≤ a third of
+  the clearance) over the part; even-odd inside test and distance to the
+  polylined loops. Candidates keep `margin + d/2` (+0.05) from every profile.
+* Two holes to start (the candidates farthest apart), spread with Lloyd's
+  algorithm (each hole to the candidate nearest the centroid of its Voronoi
+  cell of material points). More holes, one at a time at the worst-covered
+  point, while some material point is more than `spacing / √2` farther from
+  every hole than from the nearest candidate (thin areas that can't hold a
+  hole don't force more holes). Holes stay `d + margin` apart.
+* Export: `DRILL` layer, CIRCLE entities (DXF) or `<circle>` (SVG), only on
+  CNC sheets with `screws` on.
+* Tests: `tests/test_screws.py`.
+
 ## 11. Ideas and open items
 
 Ordered by likely value to the user:
 
 1. **More CNC.** Done: dogbone / T-bone reliefs (§8a), separate inside/outside
-   cut layers. Next: joints that use pockets instead of cutting through,
-   tabs/bridges to hold parts, rounded tab corners (fillets on the tab
+   cut layers, screw holes to hold parts down. Next: joints that use pockets
+   instead of cutting through, rounded tab corners (fillets on the tab
    instead of reliefs in the slot).
 2. **Real-world fit tuning.** After the first cuts:
    * check `clearance` and kerf against real parts

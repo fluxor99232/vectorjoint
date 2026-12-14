@@ -129,7 +129,10 @@ def _layout(m, bed):
 
 
 def _output(m):
-    return ("Output", [
+    extra = [(f"{m}.inside_layer", "", lambda: QCheckBox("Inside cuts on their own layer"),
+              "On: outlines on CUT_OUTSIDE, holes and slots on CUT_INSIDE, so CAM software can cut them "
+              "as separate operations (e.g. inside first).\nOff: everything on one CUT layer.")] if m == "cnc" else []
+    return ("Output", extra + [
         (f"{m}.output_format", "Format", lambda: _combo([("svg", "SVG"), ("dxf", "DXF"), ("both", "SVG + DXF")]),
          "One file per sheet. Names say what's on it, e.g. box_cut_laser_3mm_sheet1of2_750x460mm_5parts.svg"),
         (f"{m}.labels", "", lambda: QCheckBox("Engrave part names"), "Engrave layer with each part's name."),
@@ -148,6 +151,7 @@ def _colors(m):
     if m == "cnc":
         cuts.append((f"{m}.inside_color", "Inside cuts", ColorButton,
                      "Layer CUT_INSIDE: holes and slots, which CAM software cuts on the inside of the line."))
+        cuts.append((f"{m}.drill_color", "Screw holes", ColorButton, "Layer DRILL: screw holes."))
     return ("Colours", cuts + [
         (f"{m}.engrave_color", "Part names", ColorButton, "Layer ENGRAVE."),
         (f"{m}.outline_color", "Sheet outline", ColorButton, "Layer SHEET."),
@@ -187,6 +191,20 @@ CNC = [
                                                            ("all", "All inside corners")]),
          "Joint corners: only where parts fit together; other cutouts keep rounded corners.\n"
          "All inside corners: every sharp inside corner, e.g. for square cutouts."),
+    ]),
+    ("Screw holes", [
+        ("cnc.screws", "", lambda: QCheckBox("Screw holes to hold parts down"),
+         "Drill these first and screw the sheet to the spoilboard through them: every part stays "
+         "held down after its outline is cut, without holding tabs. Holes go on their own DRILL layer.\n"
+         "Every part gets at least 2, bigger parts more (see Spacing). Parts too narrow for a hole "
+         "are listed in Issues."),
+        ("cnc.screw_diameter", "Drill diameter", lambda: _dspin(0.5, 20, 0.5, 2), "Diameter of the screw holes."),
+        ("cnc.screw_margin", "Distance to cuts", lambda: _dspin(0, 100, 0.5, 1),
+         "Minimum distance from a hole's edge to any cut: the outline, holes, slots."),
+        ("cnc.screw_spacing", "Spacing", lambda: _dspin(20, 5000, 10, 0),
+         "Roughly the largest distance between screws on big parts. Small parts get 2 holes, "
+         "as far apart as possible; long or large parts get more, so no point of the part is "
+         "farther than half this from a screw."),
     ]),
     _layout("cnc", "Stock sheet"),
     _output("cnc"),
@@ -320,6 +338,10 @@ class SettingsPanel(QScrollArea):
         self.widgets["laser.kerf"].setEnabled(own)
         for m in ("laser", "cnc"):
             self.widgets[f"{m}.label_height"].setEnabled(self.widgets[f"{m}.labels"].isChecked())
+        self.widgets["cnc.inside_color"].setEnabled(self.widgets["cnc.inside_layer"].isChecked())
+        screws = self.widgets["cnc.screws"].isChecked()
+        for k in ("screw_diameter", "screw_margin", "screw_spacing", "drill_color"):
+            self.widgets[f"cnc.{k}"].setEnabled(screws)
 
     def _emit(self, *_):
         self._sync_enabled()

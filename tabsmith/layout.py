@@ -20,6 +20,7 @@ class Placed:
     loops: list          # transformed loops (outer first)
     outer_count: int     # how many of loops are outer boundaries
     uncut: list = field(default_factory=list)   # CNC: areas the tool can't reach (preview only)
+    screws: list = field(default_factory=list)  # CNC: screw hole centres (layer DRILL)
     label_pos: tuple = (0.0, 0.0)
     label_size: float = 0.0
     label_angle: float = 0.0
