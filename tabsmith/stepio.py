@@ -23,10 +23,21 @@ _shape_tool = _static(XCAFDoc_DocumentTool, "ShapeTool")
 _name_id = _static(TDataStd_Name, "GetID")
 
 
+import re
+
+GENERIC = re.compile(r"^\s*(body|solid|part|root|component|brep|shape|open\s*cascade.*|unnamed)?\s*[#(]?\d*[)]?\s*$", re.I)
+
+
+def is_generic(name: str) -> bool:
+    """Names CAD tools make up ("Body 01", "root", "Solid1") rather than the user."""
+    return not name or bool(GENERIC.match(name))
+
+
 @dataclass
 class NamedSolid:
     name: str
     shape: object  # TopoDS_Solid in world coordinates
+    generic: bool = False   # True: name it from its position instead
 
 
 def _label_name(label) -> str:
@@ -54,7 +65,7 @@ def _read_plain(path):
         raise IOError(f"Could not read STEP file: {path}")
     r.TransferRoots()
     shape = r.OneShape()
-    return [NamedSolid(f"Part {i+1}", s) for i, s in enumerate(solids(shape))]
+    return [NamedSolid("Part", s, generic=True) for s in solids(shape)]
 
 
 def _read_xcaf(path):
@@ -68,6 +79,22 @@ def _read_xcaf(path):
     if not r.Transfer(doc):
         raise IOError("STEP transfer failed")
     st = _shape_tool(doc.Main())
+    try:
+        treader = r.Reader().WS().TransferReader()
+    except Exception:  # pragma: no cover
+        treader = None
+
+    def solid_name(solid) -> str:
+        """Name stored on the STEP solid itself (Shapr3D puts body names here)."""
+        if treader is None:
+            return ""
+        try:
+            ent = treader.EntityFromShapeResult(solid, 1)
+            if ent is not None and hasattr(ent, "Name") and ent.Name() is not None:
+                return ent.Name().ToCString().strip()
+        except Exception:
+            pass
+        return ""
 
     get_shape = _static(type(st), "GetShape")
     is_assembly = _static(type(st), "IsAssembly")
@@ -98,13 +125,10 @@ def _read_xcaf(path):
         shape = get_shape(label)
         if shape.IsNull():
             return
-        shape = shape.Moved(loc)
-        ss = solids(shape)
-        for i, s in enumerate(ss):
-            nm = name or "Part"
-            if len(ss) > 1:
-                nm = f"{nm} ({i+1})"
-            out.append(NamedSolid(nm, s))
+        for s in solids(shape):
+            own = solid_name(s)
+            nm = own if not is_generic(own) else (name if not is_generic(name) else "")
+            out.append(NamedSolid(nm or "Part", s.Moved(loc), generic=not nm))
 
     free = TDF_LabelSequence()
     st.GetFreeShapes(free)
@@ -113,17 +137,20 @@ def _read_xcaf(path):
 
     if not out:
         return _read_plain(path)
-    # make names unique and non-empty
-    seen: dict[str, int] = {}
-    for idx, ns in enumerate(out):
-        base = ns.name.strip() or f"Part {idx+1}"
-        if base in seen:
-            seen[base] += 1
-            ns.name = f"{base} #{seen[base]}"
-        else:
-            seen[base] = 1
-            ns.name = base
+    uniquify(out)
     return out
+
+
+def uniquify(items):
+    """Make names unique: 'Side', 'Side' -> 'Side 1', 'Side 2'."""
+    counts: dict[str, int] = {}
+    for it in items:
+        counts[it.name] = counts.get(it.name, 0) + 1
+    seen: dict[str, int] = {}
+    for it in items:
+        if counts[it.name] > 1:
+            seen[it.name] = seen.get(it.name, 0) + 1
+            it.name = f"{it.name} {seen[it.name]}"
 
 
 def write_step(parts: list[tuple[str, object]], path: str):

@@ -128,6 +128,18 @@ def recessed_shelf(t=6):
             ("Bottom", box(t, 0, 0, 300 - t, 200, t))]
 
 
+def shapr_corner(overlap=False, raised=False):
+    """Same geometry as real Shapr3D exports: back wall, right wall and bottom,
+    3 mm, every body called 'Body 01'. overlap: the walls/bottom run to the
+    outer edges; raised: the bottom sits 40 mm up (tabs through slots)."""
+    y1 = 100 if overlap else 97
+    x1 = 200 if overlap else 197
+    z0 = 40 if raised else 0
+    return [("Body 01", box(-200, 97, 0, 200, 100, 100)),
+            ("Body 01", box(197, -100, 0, 200, y1, 100)),
+            ("Body 01", box(-200, -100, z0, x1, y1, z0 + 3))]
+
+
 MODELS = {
     "butt_box": butt_box,
     "overlap_box": overlap_box,
@@ -137,6 +149,10 @@ MODELS = {
     "rotated_box": rotated_box,
     "mixed_box": mixed_box,
     "recessed_shelf": recessed_shelf,
+    "shapr_nooverlap": lambda: shapr_corner(False, False),
+    "shapr_overlap": lambda: shapr_corner(True, False),
+    "shapr_nooverlap_raised": lambda: shapr_corner(False, True),
+    "shapr_overlap_raised": lambda: shapr_corner(True, True),
 }
 
 

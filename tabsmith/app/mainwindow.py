@@ -36,8 +36,9 @@ the natural way in Shapr3D) or let them <b>overlap</b> at the corner. Both work.
 <li>Plates that cross each other become <b>cross-halving</b> joints. A plate whose edge sits in the middle
 of another becomes <b>tabs through slots</b>. Edge-to-edge corners become <b>finger joints</b>.
 Corners where three plates meet are handled automatically.</li>
-<li>Name your bodies in Shapr3D: names become part labels and keep your per-joint settings
-when you re-export.</li>
+<li>Bodies you rename in Shapr3D keep their names; unnamed ones ("Body 01") are named from
+their position (Bottom, Back, Left, Shelf, Divider...). Names become the engraved labels and
+keep your per-joint settings across re-exports.</li>
 <li>Export as STEP into a folder and keep <b>Watch</b> on: Tabsmith reloads (and can re-export)
 whenever the file changes.</li>
 </ul>

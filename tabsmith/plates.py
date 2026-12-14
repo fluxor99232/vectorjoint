@@ -139,3 +139,55 @@ def analyse_solid(index: int, name: str, solid, tol: float = 0.05):
     return Plate(index=index, name=name, original=solid, shape=solid, normal=n,
                  thickness=float(round(t, 4)), top=top_off, xdir=xdir,
                  face_area=score, warnings=warnings, extended=solid), None
+
+
+# ---------------------------------------------------------------------------
+# names for bodies the CAD tool left unnamed ("Body 01", "root", ...)
+
+_AXIS_NAMES = {
+    2: ("Bottom", "Top", "Shelf"),        # normal along Z (Z is up in Shapr3D)
+    1: ("Front", "Back", "Divider"),      # normal along Y
+    0: ("Left", "Right", "Partition"),    # normal along X
+}
+
+
+def auto_name(plates: list, generic: set) -> None:
+    """Name generic plates from their orientation and position in the assembly.
+
+    The outermost plate on each side of an axis gets the side's name
+    (Bottom/Top, Front/Back, Left/Right); plates in between become
+    Shelf/Divider/Partition. Names are stable as long as the design is."""
+    if not generic or not plates:
+        return
+    from .occ import bbox
+    lo = np.min([bbox(p.original)[0] for p in plates], axis=0)
+    hi = np.max([bbox(p.original)[1] for p in plates], axis=0)
+    taken = {p.name for p in plates if p.index not in generic}
+    groups: dict[int, list] = {}
+    for p in plates:
+        if p.index not in generic:
+            continue
+        ax = int(np.argmax(np.abs(p.normal)))
+        groups.setdefault(ax if abs(p.normal[ax]) > 0.95 else -1, []).append(p)
+    for ax, ps in groups.items():
+        if ax < 0:
+            for k, p in enumerate(ps):
+                p.name = f"Panel {k + 1}" if len(ps) > 1 else "Panel"
+            continue
+        low, high, mid = _AXIS_NAMES[ax]
+        span = max(hi[ax] - lo[ax], 1e-9)
+        pos = lambda p: p.mid if p.normal[ax] > 0 else -p.mid   # world coordinate of the mid plane
+        ps.sort(key=pos)
+        names = []
+        for p in ps:
+            f = (pos(p) - lo[ax]) / span
+            names.append(low if f < 0.5 and p is ps[0] else high if f >= 0.5 and p is ps[-1] else mid)
+        # several plates with the same role get numbers
+        for role in set(names):
+            idx = [i for i, n in enumerate(names) if n == role]
+            for k, i in enumerate(idx):
+                nm = role if len(idx) == 1 else f"{role} {k + 1}"
+                while nm in taken:
+                    nm += "'"
+                ps[i].name = nm
+                taken.add(nm)

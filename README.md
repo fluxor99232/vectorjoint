@@ -44,8 +44,10 @@ your laser software.
 * **Watch File** (on by default): when you re-export the STEP from Shapr3D,
   Tabsmith reloads it. With **Auto-Export** on, it also rewrites the cut files.
 * Settings and overrides are saved next to the design as
-  `design.tabsmith.json`, so they survive every re-export. Overrides are keyed by
-  body names, so **name your bodies in Shapr3D**.
+  `design.tabsmith.json`, so they survive every re-export. They are keyed by
+  part names. Shapr3D calls every body "Body 01" unless you rename it, so
+  Tabsmith names unnamed parts from their position: Bottom/Top/Shelf,
+  Front/Back/Divider, Left/Right/Partition. Renamed bodies keep your names.
 * **Issues** tab: anything that needs a look (parts that don't fit the sheet,
   joints that can't be assembled, non-90-degree joints, and so on).
 

@@ -42,6 +42,10 @@ EXPECTED = {
     "rotated_box": (6, 12, {"fingers": 12}),
     "mixed_box": (5, 8, {"fingers": 8}),
     "recessed_shelf": (4, 5, {"fingers": 2, "tabs": 3}),
+    "shapr_nooverlap": (3, 3, {"fingers": 3}),
+    "shapr_overlap": (3, 3, {"fingers": 3}),
+    "shapr_nooverlap_raised": (3, 3, {"fingers": 1, "tabs": 2}),
+    "shapr_overlap_raised": (3, 4, {"fingers": 2, "tabs": 2}),
 }
 
 
@@ -180,3 +184,18 @@ def test_arcs_bulge_the_right_way():
     # from (10, 8) to (8, 10) y-up == screen (10, 2) -> (8, 0): convex corner means the
     # centre is at screen (8, 2), i.e. counter-clockwise on screen -> sweep-flag 0
     assert sweep == 0
+
+
+def test_unnamed_bodies_are_named_by_position(step_files):
+    """Shapr3D calls every body 'Body 01': parts get names from where they sit."""
+    pl, res, s = run(step_files["shapr_nooverlap_raised"])
+    assert [p.name for p in res.plates] == ["Back", "Right", "Bottom"]
+    assert {j.key for j in res.joints} == {"Back | Right", "Back | Bottom", "Bottom | Right"}
+
+
+def test_generic_name_detection():
+    from tabsmith.stepio import is_generic
+    for n in ["Body 01", "Body", "root", "Solid1", "Part 3", "", "Body (2)"]:
+        assert is_generic(n), n
+    for n in ["Back", "Side L", "Lid", "Body panel"]:
+        assert not is_generic(n), n

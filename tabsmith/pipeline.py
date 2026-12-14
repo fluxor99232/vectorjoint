@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from . import joints as J
 from .flatten import Part2D, flatten
 from .layout import Sheet, layout, place_label
-from .plates import Plate, analyse_solid
+from .plates import Plate, analyse_solid, auto_name
 from .settings import Settings
 from .stepio import read_step
 
@@ -79,14 +79,17 @@ class Pipeline:
             t = time.time()
             if progress:
                 progress("Recognising plates", 0.05)
-            plates, skipped = [], []
+            plates, skipped, generic = [], [], set()
             tol = s.thickness_tolerance
             for ns in self.solids:
                 p, why = analyse_solid(len(plates), ns.name, ns.shape, tol)
                 if p is None:
                     skipped.append((ns.name, why))
                 else:
+                    if getattr(ns, "generic", False):
+                        generic.add(p.index)
                     plates.append(p)
+            auto_name(plates, generic)
             jr = J.build(plates, s, progress)
             res.plates, res.skipped = plates, skipped
             res.joints, res.corners = jr.joints, jr.corners
