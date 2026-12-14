@@ -61,7 +61,7 @@ def read_step(path: str) -> list[NamedSolid]:
     _c_numeric()
     try:
         with open(path, "rb") as f:
-            head = f.read(4096)
+            raw = f.read()
     except PermissionError as e:
         raise IOError(
             f"macOS did not allow Tabsmith to read this file ({e.strerror}). Open System Settings > "
@@ -69,9 +69,58 @@ def read_step(path: str) -> list[NamedSolid]:
             "or move the file to another folder.") from e
     except OSError as e:
         raise IOError(f"Could not open the file: {e.strerror or e}") from e
-    if b"ISO-10303-21" not in head:
-        raise IOError("This is not a STEP file (its header is missing).")
+    data = _plain_step(raw)
+    if data is None:
+        raise IOError("This is not a STEP file (its header is missing).\n"
+                      f"Size: {len(raw)} bytes. It starts with: {raw[:48]!r}")
+    if data is not raw:
+        # compressed / re-encoded: hand the kernel a plain copy
+        tmpdir = tempfile.mkdtemp(prefix="tabsmith-")
+        try:
+            plain = os.path.join(tmpdir, "design.step")
+            with open(plain, "wb") as f:
+                f.write(data)
+            return _read_any(plain)
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+    return _read_any(path)
 
+
+def _plain_step(raw: bytes):
+    """The file as plain STEP text: unpacks gzip / zip (.stpz) and UTF-16 / UTF-8-BOM
+    variants. Returns raw itself when it already is plain, None if it isn't STEP."""
+    import gzip
+    import io
+    import zipfile
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            return _plain_step(gzip.decompress(raw)) or None
+        except OSError:
+            return None
+    if raw[:4] == b"PK\x03\x04":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                for n in z.namelist():
+                    if n.lower().endswith((".step", ".stp")) or len(z.namelist()) == 1:
+                        got = _plain_step(z.read(n))
+                        if got is not None:
+                            return got
+        except zipfile.BadZipFile:
+            return None
+        return None
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return _plain_step(raw.decode("utf-16").encode("utf-8"))
+        except UnicodeError:
+            return None
+    if raw[:3] == b"\xef\xbb\xbf":
+        return _plain_step(raw[3:])
+    if b"ISO-10303-21" in raw[:4096]:
+        return raw
+    return None
+
+
+def _read_any(path: str) -> list[NamedSolid]:
     errors = []
     for attempt in (_read_xcaf, _read_plain):
         try:

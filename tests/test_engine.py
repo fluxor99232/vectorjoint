@@ -259,3 +259,25 @@ def test_kerf_per_thickness():
     s.kerf_table = "3: 0.1, 6mm: 0.15; junk"
     s.kerf = 0.2
     assert s.kerf_for(3.0) == 0.1 and s.kerf_for(6.02) == 0.15 and s.kerf_for(4) == 0.2
+
+
+def test_step_variants(step_files, tmp_path):
+    """Compressed (gzip / zip) and UTF-16 / BOM STEP files read like plain ones."""
+    import gzip
+    import zipfile
+    from tabsmith.stepio import read_step
+    src = open(step_files["shapr_dividers"], "rb").read()
+    variants = {
+        "gz": gzip.compress(src),
+        "u16": src.decode().encode("utf-16"),
+        "bom": b"\xef\xbb\xbf" + src,
+    }
+    for name, data in variants.items():
+        (tmp_path / f"{name}.step").write_bytes(data)
+    with zipfile.ZipFile(tmp_path / "zip.step", "w") as z:
+        z.writestr("design.stp", src)
+    for name in [*variants, "zip"]:
+        assert len(read_step(str(tmp_path / f"{name}.step"))) == 5, name
+    (tmp_path / "junk.step").write_bytes(b"not a step file")
+    with pytest.raises(IOError, match="starts with"):
+        read_step(str(tmp_path / "junk.step"))
