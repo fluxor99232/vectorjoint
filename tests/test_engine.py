@@ -52,6 +52,8 @@ EXPECTED = {
     "shapr_dividers_nooverlap_raised": (9, 12, {"fingers": 1, "tabs": 6, "split": 5}),
     "pocket_box": (5, 8, {"fingers": 8}),
     "cabinet": (7, 14, {"fingers": 8, "tabs": 6}),
+    "two_piece_box": (6, 11, {"fingers": 10, "dovetail": 1}),
+    "table_top": (3, 3, {"dovetail": 3}),
 }
 
 

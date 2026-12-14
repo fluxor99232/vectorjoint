@@ -56,7 +56,7 @@ _pnt = _static(BRep_Tool, "Pnt")
 MIN_VOL = 1e-3   # mm^3
 MIN_DADO_WALL = 2.0   # mm of material kept between a hidden dado's groove and an edge
 
-KINDS = ("fingers", "tabs", "dado", "halving", "split", "split_shared", "butt", "none")
+KINDS = ("fingers", "tabs", "dado", "halving", "split", "split_shared", "dovetail", "butt", "none")
 SPLIT_STYLES = ("alternate", "shared")   # split joints: tabs alternate between the halves | every
                                          # slot holds a tab of each half, reaching to the middle
 KIND_LABELS = {"fingers": "fingers", "tabs": "tabs and slots", "halving": "a halving joint",
@@ -640,6 +640,56 @@ def segment_joint_kind(jt: Joint, plates: list[Plate], settings: Settings, kind:
         jt.notes.append("finger pattern doesn't match the corner - a small corner piece may come loose")
 
 
+def _dovetail_joints(plates, settings: Settings) -> list:
+    """Edge-to-edge seams between coplanar plates of the same thickness: dovetail
+    keys where they fit (``dovetail.py``). Run on the plates' shapes after all
+    other joints are cut, so keys keep clear of them."""
+    from . import dovetail as DT
+    out = []
+    seams = DT.find_seams(plates)
+    counts: dict[tuple, int] = {}
+    for sm in seams:
+        counts[(sm.a, sm.b)] = counts.get((sm.a, sm.b), 0) + 1
+    seen: dict[tuple, int] = {}
+    for sm in seams:
+        A, B = plates[sm.a], plates[sm.b]
+        seen[(sm.a, sm.b)] = seen.get((sm.a, sm.b), 0) + 1
+        names = sorted([A.name, B.name])
+        key = f"{names[0]} | {names[1]}"
+        if counts[(sm.a, sm.b)] > 1:
+            key += f" #{seen[(sm.a, sm.b)]}"
+        ov = settings.joint(key)
+        t = A.thickness
+        to_w = DT.seam_trsf(sm, A)
+        L = sm.length
+        p0, p1 = DT._world(A, sm.p0), DT._world(A, sm.p1)
+        d = unit(p1 - p0)
+        jt = Joint(key=key, a=sm.a, b=sm.b, region=None, direction=d, s0=float(p0 @ d), s1=float(p1 @ d),
+                   center=(p0 + p1) / 2, edge_a=True, edge_b=True, auto_kind="dovetail")
+        jt.kind = "none" if ov.kind == "none" else "dovetail"
+        r = DT.rounding(t, settings.process_for(t), settings.cnc.tool_diameter)
+        depth, neck, head = DT.key_size(t, r, settings.dovetail_size)
+        margin = max(2 * r, t / 2, 2.0, depth / 2)     # from the ends, other joints, holes, edges
+        keys = []
+        if jt.kind == "dovetail":
+            try:
+                xs, dirs = DT.place_keys(sm, A, B, depth, neck, head, r, margin, ov.count, not ov.flip)
+                if xs:
+                    keys = DT.cut_keys(sm, A, B, xs, dirs, depth, neck, head, r, max(0.0, settings.clearance))
+                    jt.segments = [Segment(jt.s0 + x - head / 2, jt.s0 + x + head / 2, sm.a if s > 0 else sm.b)
+                                   for x, s in zip(xs, dirs)]
+                else:
+                    jt.notes.append(f"no room for dovetail keys ({head:.0f} mm wide, {depth:.0f} mm deep, "
+                                    f"{margin:.0f} mm from anything else): left as a plain butt seam")
+            except Exception as e:  # pragma: no cover
+                jt.notes.append(f"dovetail keys failed: {e}")
+        band = DT._poly_face([(0, -1), (L, -1), (L, 1), (0, 1)])
+        jt.region = fuse_many(keys + [DT.transform(DT.slab(band, t), to_w)]) if keys else \
+            DT.transform(DT.slab(band, t), to_w)
+        out.append(jt)
+    return out
+
+
 def _dado_corners(res: JointResult, plates, settings: Settings) -> None:
     """A part inserted in a hidden dado never owns a 3-way corner with the part
     it's grooved into: the tongue stops short of the corner, and owning it would
@@ -788,6 +838,10 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
         if len(ss) > 1:
             p.warnings.append(f"joints split this part into {len(ss)} pieces")
         p.shape = shp
+
+    if settings.seam_joints == "dovetail":
+        report("Dovetail keys", 0.72)
+        res.joints += _dovetail_joints(plates, settings)
 
     if split_tabs:
         report("Splitting parts", 0.75)

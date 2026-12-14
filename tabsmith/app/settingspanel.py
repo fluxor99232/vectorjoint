@@ -112,6 +112,16 @@ JOINTS = ("Joints", [
      "Alternating tabs: the halves take turns: every other slot holds a full-length tab of one half.\n"
      "Shared slots: every slot holds a tab of each half, each reaching to the middle of the other "
      "part (half the finger clearance is left as a gap between them)."),
+    ("seam_joints", "Edge-to-edge joints", lambda: _combo([("dovetail", "Dovetail keys"), ("none", "None")]),
+     "Two parts of the same thickness lying in one plane and meeting edge to edge (a panel made of "
+     "two pieces) are joined by dovetail-shaped keys, like puzzle pieces, alternating from one part "
+     "into the other. Keys only go where they keep clear of the seam's ends, other joints, holes and "
+     "edges. All their corners are rounded: by the tool radius on the CNC, by about a third of the "
+     "thickness on the laser. The key count and direction can be changed per joint (Joints list); "
+     "Leave as is turns them off for one seam."),
+    ("dovetail_size", "Dovetail size", lambda: _dspin(0, 500, 1, 1, special="Auto"),
+     "How deep a key reaches into the other part; its neck is as wide and its head 1.4 times that. "
+     "Auto: 2.5 × thickness, at least 8 mm and 8 corner radii."),
     ("corner_owner", "3-way corners go to", lambda: _combo([("largest", "Largest part"),
                                                             ("priority", "Part priority")]),
      "Where three parts meet, one of them keeps the corner cube."),

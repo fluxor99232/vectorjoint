@@ -20,6 +20,7 @@ your laser software.
    | Edge of one plate in the middle of another (shelf in a side, divider in a floor) | **Tabs through slots**, or on the CNC optionally a **hidden dado** (the edge sits in a groove, see below) |
    | Plates cross each other (egg crate, crossing dividers) | **Cross-halving**, slots from opposite edges |
    | A plate passes right through another, so no halving slot can open to an edge (raised bottom through dividers) | **Split**: the smaller plate is cut into two halves (e.g. *Divider (upper)* / *(lower)*). *Alternating tabs* (default): the halves' full-length tabs take turns through the slots in the bigger plate. *Shared slots*: every slot holds a tab of each half, each reaching to the middle of the bigger plate. *Flip* splits the other plate instead. If you modelled the halves yourself (no-overlap style), they get the same tabs |
+   | Two parts of the same thickness lie in one plane and meet edge to edge (a bottom or table top made of two boards) | **Dovetail keys**, like puzzle pieces: rounded dovetail-shaped keys alternate from one part into the other, only where they keep clear of the seam's ends, other joints, holes and edges (see below) |
    | Three plates meet at a corner | Corner cube goes to one plate; the finger patterns of all three joints are arranged around it so nothing comes loose |
    Joints may be modelled either way:
    * **Butt joints** (one plate stops at the face of the other, the natural way in
@@ -149,6 +150,8 @@ tune joints in the app and batch-export from a script.
 | Finger clearance | Extra gap per side along each finger. |
 | Halving split | Where crossing slots meet (0.5 = half way). |
 | Split joints | Where a plate passes right through another and is cut in two: **Alternating tabs** (the halves take turns, full-length tabs) or **Shared slots** (each slot holds a tab of each half, meeting in the middle; half the finger clearance is left between them). |
+| Edge-to-edge joints | **Dovetail keys** (default) or **None**, for parts of the same thickness meeting edge to edge in one plane. |
+| Dovetail size | How deep a key reaches into the other part (neck as wide, head 1.4 ×). **Auto**: 2.5 × thickness, at least 8 mm and 8 corner radii. |
 | 3-way corners go to | Largest part, or the part with the highest priority (Parts list). |
 | Extend butt joints | Treat plates touching another plate's face as going through it. |
 | **Laser** | |
@@ -242,6 +245,19 @@ on their own layers, one per side and depth: `POCKET_A_10mm`,
 
 The Sheets preview fills pockets in the pocket colour; B pockets have a dashed
 outline.
+
+**Dovetail keys.** Where two parts of the same thickness lie in one plane and
+share a straight edge (and that edge has no other joint), Tabsmith joins them
+with dovetail-shaped keys: each key is a tab of one part, narrow at the seam
+and wider at its end, locking into a matching socket in the other; the keys
+alternate between the parts. Keys stay a margin (half a key's depth, at least
+2 mm and two corner radii) away from the seam's ends, from other joints, from
+holes and from the parts' edges; a seam with no room for a key stays a plain
+butt seam, with a note. All key corners are rounded: by the tool radius on the
+CNC (so no reliefs are needed), and by a third of the thickness (0.5 to 2 mm)
+on the laser. The finger *Clearance* is left around each key. Per joint, set
+the number of keys, *Flip* their directions, or *Leave as is*. Modelled
+seams only: a large plate isn't cut into pieces to fit a sheet.
 
 **Dados (CNC).** With *T-joints: Hidden dado* (or *Dado* for one joint in the
 Joints list), a shelf or divider isn't held by tabs through slots: its edge

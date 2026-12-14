@@ -155,6 +155,7 @@ depends on:
 | `export.py` | SVG and DXF writers, file names, sheet captions (§8). |
 | `export3d.py` | STEP export of the finished parts: assembled, and per sheet (`on_sheet`: plate frame, flip about y, layout xform, z = 0..t), with screw holes drilled. App: worker slot `export_step`; CLI `--step`. |
 | `examples.py` | File ▸ Open Example: `EXAMPLES` (STEP stem, title, settings), `install` copies one as a project to `~/Documents/Tabsmith Examples`. The STEP files are in `examples/` (bundled by the spec). |
+| `dovetail.py` | Dovetail keys on edge-to-edge seams (§5, step 8): `find_seams`, `rounding`/`key_size`, `key_face` (filleted with `BRepFilletAPI_MakeFillet2d`), `place_keys`, `cut_keys`. |
 | `relief.py` | CNC corner reliefs (dogbone / T-bone) and the check for areas the tool can't reach (§8a). |
 | `screws.py` | CNC screw holes that hold parts to the spoilboard (§8b); their 3D positions (`screws_3d`). |
 | `pockets.py` | CNC pockets: which are supported, matching after reliefs, 2D pockets and sides (§8c). |
@@ -250,6 +251,21 @@ handed to exactly one owner. The invariants in §2 follow from that.
      plane. Each tab segment goes to its half. The halves are named
      `Name (upper)`/`(lower)`, `(front)`/`(back)` or `(left)`/`(right)`,
      and the extra halves are appended to the plate list.
+8. **Dovetail keys** (`_dovetail_joints`, before the splits, with
+   `settings.seam_joints == "dovetail"`): `dovetail.find_seams` sections every
+   pair of coplanar plates of one thickness whose originals don't overlap at
+   mid-thickness and keeps collinear straight edges shared over at least
+   `MIN_SEAM`. Work is in a seam frame (x along the seam, y into `b`).
+   Sizes: radius `r` = tool/2 (CNC) or `clamp(t/3, 0.5, 2)` (laser); depth
+   `d = max(2.5t, 8r, 8)` (or `dovetail_size`), neck `d`, head `1.4d`; margin
+   `max(2r, t/2, 2, d/2)`. `place_keys`: a band `d + margin` deep on each side
+   of the seam, minus the plate's current shape (fingers, holes, edges
+   already cut), gives blocked x intervals (± head/2 + margin); free runs are
+   filled at pitch `3·head`, alternating direction. `cut_keys` fuses each key
+   to its owner and cuts the socket (offset by the clearance) from the other.
+   Joints have `auto_kind == "dovetail"` and one segment per key (its owner).
+   The pipeline's joint key adds the tool and the machine choice
+   (`_seam_relevant`) only once the design has seams.
 
 ### 5.2 Joint keys and overrides
 
@@ -398,7 +414,8 @@ Other tests cover:
 * STEP file variants
 
 `tests/test_dado.py` hidden dados; `tests/test_split.py` the split styles;
-`tests/test_examples.py` the examples menu; `tests/test_export3d.py` the STEP export.
+`tests/test_examples.py` the examples menu; `tests/test_export3d.py` the STEP export;
+`tests/test_dovetail.py` dovetail keys (models `two_piece_box`, `table_top`).
 `tests/test_machines.py` covers laser/CNC: threshold and per-material choice, kerf only on
 the laser, older files, per-machine sheets and spacing, file names, cache keys, CLI.
 `tests/test_app.py` drives the app offscreen: Materials tab, Settings…, Export to.

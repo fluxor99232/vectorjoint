@@ -40,6 +40,12 @@ EXAMPLES = [
             "faces of the bottom (sides A and B), and one open to an edge (not supported yet: listed "
             "in Issues).",
             {"cnc": {"relief_corners": "all"}}),
+    Example("two_piece_box", "Two-piece bottom (dovetail keys)",
+            "The open box with its bottom made of two pieces meeting in the middle: dovetail keys "
+            "join them like puzzle pieces, clear of the finger joints at both ends."),
+    Example("table_top", "Table top from three boards (18 mm, CNC)",
+            "Three 18 mm boards meeting edge to edge: dovetail keys rounded by the tool, kept clear "
+            "of the hole on one seam."),
     Example("egg_crate", "Egg crate (cross-halving)",
             "Dividers crossing each other: halving slots from opposite edges."),
     Example("shapr_dividers_raised", "Raised bottom through dividers (split, shared slots)",

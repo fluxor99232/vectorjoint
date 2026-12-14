@@ -97,12 +97,19 @@ class Pipeline:
         self.result = Result(path=path)
         self.result.timings["read"] = time.time() - t
 
+    def _seam_relevant(self, s: Settings) -> str:
+        # dovetail keys are rounded by the CNC tool or by the laser default: once the design
+        # is known to have edge-to-edge seams, the tool and machine choice redo the joints
+        if s.seam_joints != "dovetail" or not any(j.auto_kind == "dovetail" for j in self.result.joints):
+            return ""
+        return repr((s.cnc.tool_diameter, s.cnc_above, s.materials))
+
     def run(self, settings: Settings, progress=None) -> Result:
         if self.solids is None:
             raise RuntimeError("no file loaded")
         res = self.result
         s = settings
-        jk = repr(_joint_relevant(s)) + _dado_relevant(s)
+        jk = repr(_joint_relevant(s)) + _dado_relevant(s) + self._seam_relevant(s)
         if jk != self._joint_key:
             t = time.time()
             if progress:

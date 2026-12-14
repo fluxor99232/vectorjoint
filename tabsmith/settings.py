@@ -20,7 +20,7 @@ PROCESS_NAMES = {"laser": "Laser", "cnc": "CNC"}
 
 @dataclass
 class JointOverride:
-    kind: str = "auto"        # auto | fingers | tabs | dado | halving | split | split_shared | butt | none
+    kind: str = "auto"        # auto | fingers | tabs | dado | halving | split | split_shared | dovetail | butt | none
     count: int = 0            # number of segments, 0 = automatic
     flip: bool = False        # swap which plate owns which segment
     halving_split: float = 0.5  # cross-halving: where along the joint the two slots meet (0..1)
@@ -124,6 +124,8 @@ class Settings:
     clearance: float = 0.0              # mm extra gap per side along each finger
     halving_split: float = 0.5
     split_style: str = "alternate"      # split joints: alternate (whole tabs, alternating halves) | shared
+    seam_joints: str = "dovetail"       # coplanar plates meeting edge to edge: dovetail keys | none
+    dovetail_size: float = 0.0          # key depth in mm, 0 = auto (from thickness and corner radius)
 
     # --- machines
     cnc_above: float = 6.0              # materials thicker than this go to the CNC router by default

@@ -49,3 +49,5 @@ def test_examples_open_with_their_settings(tmp_path, e):
         assert "dado" in kinds and prj.settings.cnc.relief == "tbone"
     if e.stem == "shapr_dividers_raised":
         assert {j.split_style for j in res.joints if j.kind == "split"} == {"shared"}
+    if e.stem in ("two_piece_box", "table_top"):
+        assert "dovetail" in kinds

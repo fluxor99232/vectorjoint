@@ -120,6 +120,25 @@ def mixed_box(W=200, D=150, H=100):
             ("Right", box(W - 3, 3, 6, W, D - 3, H))]
 
 
+def two_piece_box(W=300, D=200, H=80, t=3):
+    """The open box, with its bottom made of two pieces meeting edge to edge
+    in the middle (dovetail keys)."""
+    parts = butt_box(W, D, H, t)
+    return [("Bottom L", box(0, 0, 0, W / 2, D, t)), ("Bottom R", box(W / 2, 0, 0, W, D, t))] + \
+        [p for p in parts if p[0] != "Bottom"]
+
+
+def table_top(t=18):
+    """An 18 mm panel of three boards: A and C side by side, B along both
+    (three straight seams, B's with A and C in line), and a cable hole in C
+    close to its seam with B (CNC; dovetail keys keep clear of it)."""
+    a = box(0, 0, 0, 500, 300, t)
+    b = box(0, 300, 0, 800, 600, t)
+    c = box(500, 0, 0, 800, 300, t)
+    c = hole(c, 520, 280, -1, 12, "z", t + 2)               # 8 mm from the seam with the top board
+    return [("Board A", a), ("Board B", b), ("Board C", c)]
+
+
 def pocket_box(W=400, D=300, H=250, t=18):
     """18 mm box with pockets: a round grip pocket (10 deep, deeper than half
     the thickness) on the outside of the front, a square-cornered pocket on the
@@ -202,6 +221,8 @@ MODELS = {
     "recessed_shelf": recessed_shelf,
     "pocket_box": pocket_box,
     "cabinet": lambda: shelf(W=600, D=350, H=720, t=18),     # the shelf in 18 mm board (CNC)
+    "two_piece_box": two_piece_box,
+    "table_top": table_top,
     "shapr_nooverlap": lambda: shapr_corner(False, False),
     "shapr_overlap": lambda: shapr_corner(True, False),
     "shapr_nooverlap_raised": lambda: shapr_corner(False, True),
