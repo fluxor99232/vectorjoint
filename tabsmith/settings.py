@@ -1,12 +1,21 @@
-"""All user-facing options, plus per-joint / per-part overrides.
+"""All user-facing options, plus per-joint / per-part / per-material overrides.
 
 Settings are stored next to the design as ``<design>.tabsmith.json`` so that
-re-exporting from Shapr3D keeps every tweak."""
+re-exporting from Shapr3D keeps every tweak.
+
+Each material thickness is cut on one machine, the laser or the CNC router
+(``Settings.process_for``). Joint settings are shared, because one joint can
+connect a laser part with a CNC part. Cutting, layout and output settings are
+kept per machine in ``Settings.laser`` and ``Settings.cnc``."""
 from __future__ import annotations
 
+import copy
 import json
 import os
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
+
+PROCESSES = ("laser", "cnc")
+PROCESS_NAMES = {"laser": "Laser", "cnc": "CNC"}
 
 
 @dataclass
@@ -25,25 +34,8 @@ class PartOverride:
 
 
 @dataclass
-class Settings:
-    # --- plate detection
-    thickness_tolerance: float = 0.05   # mm, two faces are "one thickness apart"
-    extend_butt_joints: bool = True     # treat touching plates as overlapping (Shapr3D style)
-
-    # --- joints
-    finger_width: float = 0.0           # mm, 0 = auto (3 x thickness, min 6 mm)
-    min_fingers: int = 3
-    tab_width: float = 0.0              # T-joint tab width, 0 = same as finger width
-    corner_owner: str = "largest"       # largest | priority  (who owns 3-way corner cubes)
-    clearance: float = 0.0              # mm extra gap per side along each finger
-    halving_split: float = 0.5
-
-    # --- cutting
-    kerf_in: str = "lightburn"          # lightburn: export true size, LightBurn's kerf offset does it
-                                        # tabsmith: outlines are offset by half the kerf here
-    kerf_table: str = "3: 0.1"          # kerf per material thickness, "thickness: kerf, ..."
-    kerf: float = 0.1                   # mm, kerf for thicknesses not in the table
-
+class MachineSettings:
+    """Layout and output settings that every machine has."""
     # --- layout
     sheet_width: float = 750.0
     sheet_height: float = 460.0         # 0 = unlimited (one long sheet)
@@ -59,6 +51,63 @@ class Settings:
     output_format: str = "svg"          # svg | dxf | both
     file_per_sheet: bool = False
 
+
+@dataclass
+class LaserSettings(MachineSettings):
+    # --- cutting
+    kerf_in: str = "lightburn"          # lightburn: export true size, LightBurn's kerf offset does it
+                                        # tabsmith: outlines are offset by half the kerf here
+    kerf_table: str = "3: 0.1"          # kerf per material thickness, "thickness: kerf, ..."
+    kerf: float = 0.1                   # mm, kerf for thicknesses not in the table
+
+    def kerf_for(self, thickness: float, tolerance: float = 0.05) -> float:
+        """Kerf Tabsmith compensates for this material thickness (0 when LightBurn does it)."""
+        if self.kerf_in != "tabsmith":
+            return 0.0
+        for t, k in parse_kerf_table(self.kerf_table).items():
+            if abs(t - thickness) <= max(0.1, tolerance):
+                return k
+        return self.kerf
+
+
+@dataclass
+class CncSettings(MachineSettings):
+    # --- cutting
+    tool_diameter: float = 6.0          # mm, end mill; parts are never closer than this
+
+    # CNC sheets are bigger, need room for the tool, and go to CAM software as DXF
+    sheet_width: float = 2500.0
+    sheet_height: float = 1250.0
+    spacing: float = 10.0
+    margin: float = 10.0
+    labels: bool = False
+    output_format: str = "dxf"
+
+    def layout_view(self) -> "CncSettings":
+        """These settings as the layout uses them: spacing at least one tool diameter."""
+        return replace(self, spacing=max(self.spacing, self.tool_diameter))
+
+
+@dataclass
+class Settings:
+    # --- plate detection
+    thickness_tolerance: float = 0.05   # mm, two faces are "one thickness apart"
+    extend_butt_joints: bool = True     # treat touching plates as overlapping (Shapr3D style)
+
+    # --- joints (shared by both machines)
+    finger_width: float = 0.0           # mm, 0 = auto (3 x thickness, min 6 mm)
+    min_fingers: int = 3
+    tab_width: float = 0.0              # T-joint tab width, 0 = same as finger width
+    corner_owner: str = "largest"       # largest | priority  (who owns 3-way corner cubes)
+    clearance: float = 0.0              # mm extra gap per side along each finger
+    halving_split: float = 0.5
+
+    # --- machines
+    cnc_above: float = 6.0              # materials thicker than this go to the CNC router by default
+    laser: LaserSettings = field(default_factory=LaserSettings)
+    cnc: CncSettings = field(default_factory=CncSettings)
+
+    materials: dict = field(default_factory=dict)         # material key -> "laser" | "cnc"
     joint_overrides: dict = field(default_factory=dict)   # key -> JointOverride
     part_overrides: dict = field(default_factory=dict)    # name -> PartOverride
 
@@ -77,14 +126,25 @@ class Settings:
     def tab_for(self, thickness: float) -> float:
         return self.tab_width if self.tab_width > 0 else self.finger_for(thickness)
 
+    # --- materials and machines
+    def auto_process(self, thickness: float) -> str:
+        # within the thickness tolerance counts as equal: a 6.02 mm plate is "6 mm"
+        return "cnc" if thickness > self.cnc_above + max(self.thickness_tolerance, 1e-6) else "laser"
+
+    def process_for(self, thickness: float) -> str:
+        """Which machine cuts this material thickness: the user's choice, else by threshold."""
+        p = self.materials.get(material_key(thickness))
+        return p if p in PROCESSES else self.auto_process(thickness)
+
+    def machine(self, process: str) -> MachineSettings:
+        return self.cnc if process == "cnc" else self.laser
+
     def kerf_for(self, thickness: float) -> float:
-        """Kerf Tabsmith compensates for this material thickness (0 when LightBurn does it)."""
-        if self.kerf_in != "tabsmith":
+        """Kerf Tabsmith compensates for this material thickness (0 on the CNC router,
+        where the CAM software offsets the tool path)."""
+        if self.process_for(thickness) != "laser":
             return 0.0
-        for t, k in parse_kerf_table(self.kerf_table).items():
-            if abs(t - thickness) <= max(0.1, self.thickness_tolerance):
-                return k
-        return self.kerf
+        return self.laser.kerf_for(thickness, self.thickness_tolerance)
 
     # ------------------------------------------------------------------
     def to_dict(self) -> dict:
@@ -92,19 +152,32 @@ class Settings:
         # drop overrides that equal defaults to keep the sidecar tidy
         d["joint_overrides"] = {k: asdict(v) for k, v in self.joint_overrides.items() if v != JointOverride()}
         d["part_overrides"] = {k: asdict(v) for k, v in self.part_overrides.items() if v != PartOverride()}
+        d["materials"] = {k: v for k, v in self.materials.items() if v in PROCESSES}
         return d
 
     @classmethod
-    def from_dict(cls, d: dict) -> "Settings":
-        s = cls()
+    def from_dict(cls, d: dict, base: "Settings | None" = None) -> "Settings":
+        """Settings from a sidecar/project dict. Values missing from ``d`` come from
+        ``base`` (e.g. the user's defaults), else the built-in defaults.
+
+        Files written before the laser/CNC split kept the layout, output and kerf
+        settings at the top level; those are read as laser settings."""
+        s = copy.deepcopy(base) if base is not None else cls()
         names = {f.name for f in fields(cls)}
+        laser_names = {f.name for f in fields(LaserSettings)}
         for k, v in d.items():
             if k == "joint_overrides":
                 s.joint_overrides = {kk: _dc(JointOverride, vv) for kk, vv in v.items()}
             elif k == "part_overrides":
                 s.part_overrides = {kk: _dc(PartOverride, vv) for kk, vv in v.items()}
+            elif k == "materials":
+                s.materials = {str(kk): vv for kk, vv in (v or {}).items() if vv in PROCESSES}
+            elif k in ("laser", "cnc"):
+                _update(getattr(s, k), v or {})
             elif k in names:
                 setattr(s, k, type(getattr(s, k))(v))
+            elif k in laser_names:          # older files
+                _update(s.laser, {k: v})
         return s
 
     def save(self, path: str):
@@ -114,9 +187,21 @@ class Settings:
         os.replace(tmp, path)
 
     @classmethod
-    def load(cls, path: str) -> "Settings":
+    def load(cls, path: str, base: "Settings | None" = None) -> "Settings":
         with open(path) as f:
-            return cls.from_dict(json.load(f))
+            return cls.from_dict(json.load(f), base)
+
+
+def material_key(thickness: float) -> str:
+    """How a material thickness is named in ``Settings.materials``: '3', '6.35'."""
+    return f"{round(thickness, 2):g}"
+
+
+def _update(obj, d: dict):
+    names = {f.name for f in fields(obj)}
+    for k, v in d.items():
+        if k in names:
+            setattr(obj, k, type(getattr(obj, k))(v))
 
 
 def _dc(kind, d):

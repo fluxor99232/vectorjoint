@@ -144,22 +144,29 @@ def write_svg(sheets, path, settings):
 def export_all(sheets: list[Sheet], base_path: str, settings) -> list[str]:
     """Write output files; returns the paths written.
 
-    One file per material thickness (all its sheets side by side), or one file
-    per sheet when ``settings.file_per_sheet``."""
+    One file per machine and material thickness (all its sheets side by side),
+    or one file per sheet when the machine's ``file_per_sheet`` is on. Each
+    machine uses its own output settings. Names get ``_laser``/``_cnc`` when
+    both machines are used, and ``_{t}mm`` when a machine cuts several
+    thicknesses: ``box_cut_laser_3mm.svg``, ``box_cut_cnc.dxf``."""
     stem, _ = os.path.splitext(base_path)
-    fmts = ["svg", "dxf"] if settings.output_format == "both" else [settings.output_format]
-    by_t: dict[float, list] = {}
+    by_proc: dict[str, dict[float, list]] = {}
     for sh in sheets:
-        by_t.setdefault(sh.thickness, []).append(sh)
-    multi_t = len(by_t) > 1
+        by_proc.setdefault(getattr(sh, "process", "laser"), {}).setdefault(sh.thickness, []).append(sh)
+    multi_p = len(by_proc) > 1
     written = []
-    for t, group in by_t.items():
-        tname = f"_{t:g}mm" if multi_t else ""
-        chunks = [[s] for s in group] if settings.file_per_sheet and len(group) > 1 else [group]
-        for ci, chunk in enumerate(chunks):
-            sname = f"_sheet{ci + 1}" if len(chunks) > 1 else ""
-            for fmt in fmts:
-                p = f"{stem}{tname}{sname}.{fmt}"
-                (write_svg if fmt == "svg" else write_dxf)(chunk, p, settings)
-                written.append(p)
+    for proc, by_t in by_proc.items():
+        ms = settings.machine(proc) if hasattr(settings, "machine") else settings
+        fmts = ["svg", "dxf"] if ms.output_format == "both" else [ms.output_format]
+        pname = f"_{proc}" if multi_p else ""
+        multi_t = len(by_t) > 1
+        for t, group in by_t.items():
+            tname = f"_{t:g}mm" if multi_t else ""
+            chunks = [[s] for s in group] if ms.file_per_sheet and len(group) > 1 else [group]
+            for ci, chunk in enumerate(chunks):
+                sname = f"_sheet{ci + 1}" if len(chunks) > 1 else ""
+                for fmt in fmts:
+                    p = f"{stem}{pname}{tname}{sname}.{fmt}"
+                    (write_svg if fmt == "svg" else write_dxf)(chunk, p, ms)
+                    written.append(p)
     return written

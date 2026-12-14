@@ -31,6 +31,7 @@ class Sheet:
     width: float
     height: float
     parts: list = field(default_factory=list)
+    process: str = "laser"      # laser | cnc
 
 
 def _hull(points):

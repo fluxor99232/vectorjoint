@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from .. import __version__
 from ..export import export_all
 from ..project import EXTENSION as PROJECT_EXT, Project, is_project_path
-from ..settings import JointOverride, PartOverride, Settings, sidecar_path
+from ..settings import PROCESS_NAMES, JointOverride, PartOverride, Settings, sidecar_path
+from .preferences import PreferencesDialog
 from .settingspanel import SettingsPanel
 from .sheetview import SheetView
 from .viewer3d import Viewer3D
@@ -104,16 +105,21 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ setup
     def _default_settings(self) -> Settings:
+        """The user's defaults for new designs (Tabsmith ▸ Settings…)."""
         raw = self.qs.value("defaults")
         if raw:
             try:
                 import json
                 s = Settings.from_dict(json.loads(raw))
-                s.joint_overrides, s.part_overrides = {}, {}
+                s.joint_overrides, s.part_overrides, s.materials = {}, {}, {}
                 return s
             except Exception:
                 pass
         return Settings()
+
+    def _cnc_above(self) -> float:
+        """App-wide: materials thicker than this are pre-selected for the CNC router."""
+        return self._default_settings().cnc_above
 
     def _build_actions(self):
         st = self.style()
@@ -137,6 +143,8 @@ class MainWindow(QMainWindow):
         self.act_autoexport.setToolTip("Write the cut files again every time the STEP file changes")
         self.act_autoexport.toggled.connect(lambda v: self.qs.setValue("autoexport", v))
         self.act_defaults = A("Use Settings as Default for New Files", self.save_defaults)
+        self.act_prefs = A("Settings…", self.show_preferences, QKeySequence.Preferences)
+        self.act_prefs.setMenuRole(QAction.PreferencesRole)   # Tabsmith ▸ Settings… on macOS
         self.act_reset = A("Reset Joint Overrides", self.reset_overrides)
         self.act_help = A("How to Model…", self.show_help, QKeySequence.HelpContents)
         self.act_fit = A("Fit View", lambda: (self.viewer.fit(), self.sheets.fit()), QKeySequence("Ctrl+0"))
@@ -198,9 +206,16 @@ class MainWindow(QMainWindow):
                                      "count or direction here; changes are kept for this design.")
         self.joints_table.itemChanged.connect(self._joint_item_changed)
         self.joints_table.itemSelectionChanged.connect(self._joint_selected)
+        self.materials_table = self._table(["Thickness", "Machine", "Parts", "Sheets"])
+        self.materials_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.materials_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.materials_table.setToolTip("Every sheet thickness in the design, and which machine cuts it. "
+                                        "Auto follows the threshold in Tabsmith ▸ Settings.")
+        self.materials_table.itemSelectionChanged.connect(self._material_selected)
         self.issues = QListWidget()
         self.issues.setWordWrap(True)
         self.issues.setAlternatingRowColors(True)
+        self.left.addTab(self.materials_table, "Materials")
         self.left.addTab(self.parts_table, "Parts")
         self.left.addTab(self.joints_table, "Joints")
         self.left.addTab(self.issues, "Issues")
@@ -255,6 +270,8 @@ class MainWindow(QMainWindow):
         self.panel = SettingsPanel()
         self.panel.load(self.settings)
         self.panel.changed.connect(self._settings_changed)
+        self.panel.chooseOutput.connect(self.choose_output)
+        self.panel.resetOutput.connect(self.reset_output)
 
         split = QSplitter(Qt.Horizontal)
         split.addWidget(self.left)
@@ -350,6 +367,8 @@ class MainWindow(QMainWindow):
         m = mb.addMenu("&Edit")
         m.addAction(self.act_reset)
         m.addAction(self.act_defaults)
+        m.addSeparator()
+        m.addAction(self.act_prefs)
         m = mb.addMenu("&View")
         m.addAction(self.act_3d)
         m.addAction(self.act_2d)
@@ -388,7 +407,7 @@ class MainWindow(QMainWindow):
 
     def _open_project(self, path):
         try:
-            project = Project.load(path)
+            project = Project.load(path, self._default_settings())
         except IOError as e:
             QMessageBox.warning(self, "Tabsmith", str(e))
             return
@@ -429,12 +448,13 @@ class MainWindow(QMainWindow):
             self.settings = settings
         elif os.path.exists(sc):
             try:
-                self.settings = Settings.load(sc)
+                self.settings = Settings.load(sc, self._default_settings())
             except Exception as e:
                 self._status(f"Could not read {os.path.basename(sc)}: {e}")
                 self.settings = self._default_settings()
         else:
             self.settings = self._default_settings()
+        self.settings.cnc_above = self._cnc_above()
         self.panel.load(self.settings)
         self._set_clean()
         self._watch_toggled(self.act_watch.isChecked())
@@ -442,6 +462,7 @@ class MainWindow(QMainWindow):
         self.payload = None
         self._last_export = None
         self._update_enabled()
+        self._refresh_output()
         self._load()
 
     # ------------------------------------------------------------------ projects
@@ -503,6 +524,7 @@ class MainWindow(QMainWindow):
         if not self._write_project(os.path.abspath(p)):
             return False
         self._add_recent(self.project_path)
+        self._refresh_output()
         return True
 
     def _write_project(self, path) -> bool:
@@ -655,6 +677,7 @@ class MainWindow(QMainWindow):
             self.center.setCurrentIndex(0)
         self.viewer.set_parts(payload["meshes"])
         self.sheets.set_sheets(payload["sheets"], self.settings)
+        self._fill_materials()
         self._fill_parts()
         self._fill_joints()
         self._fill_issues()
@@ -685,6 +708,48 @@ class MainWindow(QMainWindow):
         self.status_label.setText(msg)
 
     # ------------------------------------------------------------------ tables
+    def _fill_materials(self):
+        t = self.materials_table
+        t.setRowCount(0)
+        for row, m in enumerate(self.payload.get("materials", [])):
+            t.insertRow(row)
+            th = QTableWidgetItem(f"{m['thickness']:g} mm")
+            th.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            th.setData(Qt.UserRole, m["key"])
+            th.setData(Qt.UserRole + 1, m["process"])
+            th.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            t.setItem(row, 0, th)
+            combo = QComboBox()
+            combo.addItem(f"Auto \u00b7 {PROCESS_NAMES[m['auto_process']]}", "auto")
+            combo.addItem("Laser", "laser")
+            combo.addItem("CNC", "cnc")
+            combo.setCurrentIndex(max(0, combo.findData(m["process"] if m["chosen"] else "auto")))
+            combo.setToolTip(f"Auto: CNC for materials thicker than {self.settings.cnc_above:g} mm "
+                             "(Tabsmith ▸ Settings)")
+            combo.currentIndexChanged.connect(
+                lambda _i, k=m["key"], c=combo: self._material_process(k, c.currentData()))
+            t.setCellWidget(row, 1, combo)
+            for col, v in ((2, m["parts"]), (3, m["sheets"])):
+                it = QTableWidgetItem(str(v))
+                it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                t.setItem(row, col, it)
+
+    def _material_process(self, key, process):
+        if process == "auto":
+            self.settings.materials.pop(key, None)
+        else:
+            self.settings.materials[key] = process
+        self._settings_edited()
+        self._queue_run()
+        self.panel.show_machine(self.settings.process_for(float(key)))
+
+    def _material_selected(self):
+        rows = self.materials_table.selectionModel().selectedRows()
+        if rows:
+            key = self.materials_table.item(rows[0].row(), 0).data(Qt.UserRole)
+            self.panel.show_machine(self.settings.process_for(float(key)))
+
     def _fill_parts(self):
         t = self.parts_table
         t.blockSignals(True)
@@ -860,7 +925,7 @@ class MainWindow(QMainWindow):
         if not ws:
             it = QListWidgetItem("No issues found.", self.issues)
             it.setFlags(Qt.NoItemFlags)
-        self.left.setTabText(2, f"Issues ({len(ws)})" if ws else "Issues")
+        self.left.setTabText(self.left.indexOf(self.issues), f"Issues ({len(ws)})" if ws else "Issues")
 
     def _center_changed(self, i):
         if i == 0:
@@ -880,6 +945,43 @@ class MainWindow(QMainWindow):
     def settings_out_base(self):
         return self.qs.value(f"out/{self.path}", "")
 
+    def _out_is_default(self):
+        return not (self.project_output if self.project_path else self.settings_out_base())
+
+    def _set_out_base(self, base):
+        """Remember where Export and Auto-Export write: in the project, or per STEP file."""
+        if self.project_path:
+            if base != self.project_output:
+                self.project_output = base
+                self._mark_dirty()
+        elif base:
+            self.qs.setValue(f"out/{self.path}", base)
+        else:
+            self.qs.remove(f"out/{self.path}")
+        self._refresh_output()
+
+    def _refresh_output(self):
+        if not self.path:
+            self.panel.set_output("", True)
+            return
+        base = self._out_base()
+        home = os.path.expanduser("~")
+        shown = "~" + base[len(home):] if base.startswith(home + os.sep) else base
+        default = self._out_is_default()
+        self.panel.set_output(shown + ("\n(next to the STEP file)" if default else ""), default)
+
+    def choose_output(self):
+        if not self.path:
+            return
+        p, _ = QFileDialog.getSaveFileName(
+            self, "Export Cut Files To", self._out_base(), "Cut files (*.svg *.dxf)",
+            options=QFileDialog.DontConfirmOverwrite)
+        if p:
+            self._set_out_base(os.path.splitext(p)[0])
+
+    def reset_output(self):
+        self._set_out_base("")
+
     def export_quick(self):
         if not self.payload:
             return
@@ -888,18 +990,13 @@ class MainWindow(QMainWindow):
     def export_as(self):
         if not self.payload:
             return
-        fmt = self.settings.output_format
+        fmt = self.settings.laser.output_format
         ext = "dxf" if fmt == "dxf" else "svg"
         p, _ = QFileDialog.getSaveFileName(self, "Export Cut Files", self._out_base() + "." + ext,
                                            "SVG (*.svg);;DXF (*.dxf)")
         if p:
             base = os.path.splitext(p)[0]
-            if self.project_path:
-                if base != self.project_output:
-                    self.project_output = base
-                    self._mark_dirty()
-            else:
-                self.qs.setValue(f"out/{self.path}", base)
+            self._set_out_base(base)
             self._write(base)
 
     def _write(self, base):
@@ -937,11 +1034,27 @@ class MainWindow(QMainWindow):
             self._status(f"Could not save settings: {e}")
 
     def save_defaults(self):
-        import json
-        d = self.settings.to_dict()
-        d["joint_overrides"], d["part_overrides"] = {}, {}
-        self.qs.setValue("defaults", json.dumps(d))
+        s = Settings.from_dict(self.settings.to_dict())
+        s.cnc_above = self._cnc_above()       # app-wide, only changed in Settings…
+        self._store_defaults(s)
         self._status("Saved as default settings for new files")
+
+    def _store_defaults(self, s: Settings):
+        import json
+        d = s.to_dict()
+        d["joint_overrides"], d["part_overrides"], d["materials"] = {}, {}, {}
+        self.qs.setValue("defaults", json.dumps(d))
+
+    def show_preferences(self):
+        dlg = PreferencesDialog(self._default_settings(), self)
+        if not dlg.exec():
+            return
+        new = dlg.result_settings()
+        self._store_defaults(new)
+        if self.path and abs(new.cnc_above - self.settings.cnc_above) > 1e-9:
+            self.settings.cnc_above = new.cnc_above
+            self._settings_edited()
+            self._queue_run()
 
     def reset_overrides(self):
         self.settings.joint_overrides = {}

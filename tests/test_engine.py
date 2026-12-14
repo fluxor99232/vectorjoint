@@ -26,7 +26,7 @@ def step_files(tmp_path_factory):
 
 
 def run(path, **kw):
-    s = Settings(**kw)
+    s = Settings.from_dict(kw)   # flat layout/kerf keys are laser settings
     pl = Pipeline()
     pl.load(path)
     return pl, pl.run(s), s
@@ -255,9 +255,9 @@ def test_pieces_modelled_separately_interlock(step_files):
 def test_kerf_per_thickness():
     s = Settings()
     assert s.kerf_for(3) == 0                     # LightBurn compensates by default
-    s.kerf_in = "tabsmith"
-    s.kerf_table = "3: 0.1, 6mm: 0.15; junk"
-    s.kerf = 0.2
+    s.laser.kerf_in = "tabsmith"
+    s.laser.kerf_table = "3: 0.1, 6mm: 0.15; junk"
+    s.laser.kerf = 0.2
     assert s.kerf_for(3.0) == 0.1 and s.kerf_for(6.02) == 0.15 and s.kerf_for(4) == 0.2
 
 

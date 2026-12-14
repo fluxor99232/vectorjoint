@@ -113,9 +113,25 @@ STEP ──stepio──▶ NamedSolid[] ──plates──▶ Plate[] ──join
 depends on:
 
 * Changing a layout setting doesn't redo the 3D work.
-* Changing the kerf only re-flattens.
-* The keys are in `FLATTEN_KEYS`, `LAYOUT_KEYS` and `OUTPUT_KEYS`. **Every other
-  setting re-runs the joint stage.**
+* Changing the kerf, or which machine cuts a material, only re-flattens.
+* `MACHINE_KEYS` (`laser`, `cnc`, `materials`, `cnc_above`) never touch the
+  joints. Inside each machine, `FLATTEN_KEYS` (kerf) re-flatten and
+  `OUTPUT_KEYS` only matter at export. **Every other setting re-runs the joint
+  stage.**
+* **Machines.** `Settings.process_for(t)` picks `"laser"` or `"cnc"` per material
+  thickness: `materials[material_key(t)]` if the user chose, else
+  `t > cnc_above + thickness_tolerance`. Flattening applies kerf to laser
+  parts only. Layout runs once per machine with that machine's settings (CNC
+  via `CncSettings.layout_view()`, which raises spacing to the tool diameter),
+  tags each `Sheet.process`, and renumbers sheets across both.
+* **Thresholds and defaults (app).** `cnc_above` is app-wide: the app stores it
+  with the defaults (QSettings `defaults`, edited in Settings…) and sets it on
+  every design it opens, so changing it re-sorts *Auto* materials everywhere.
+  Sidecars and projects still record it, so the CLI reproduces the app's
+  choice. Settings missing from a sidecar or project are taken from the
+  user's defaults (`Settings.from_dict(d, base)`). Files from before the
+  split had layout, output and kerf keys at the top level; `from_dict` reads
+  them as laser settings.
 * `joint_version` increments whenever joints are rebuilt. The app uses it to
   cache 3D meshes.
 
@@ -131,10 +147,10 @@ depends on:
 | `layout.py` | Orients each part (minimum-area rectangle of its hull), packs parts with MaxRects (bottom-left), one sheet set per thickness. Places labels at the point of greatest clearance. |
 | `text.py` | Label text as polylines from Qt font outlines (Helvetica). Creates an offscreen `QGuiApplication` when needed. |
 | `export.py` | SVG and DXF writers (§8). |
-| `settings.py` | `Settings` dataclass, per-joint/per-part overrides, sidecar JSON. |
+| `settings.py` | `Settings` dataclass: shared joint settings, `laser: LaserSettings` and `cnc: CncSettings` (both `MachineSettings`), `materials` (thickness → machine), per-joint/per-part overrides, sidecar JSON. |
 | `project.py` | `.tabsmith` project files: linked STEP path (relative, with an absolute fallback), `Settings`, output base. |
 | `cli.py` | Command line, including `--watch`. |
-| `app/` | PySide6 app: `mainwindow.py` (tables, actions, watch/auto-export, help), `viewer3d.py` (OpenGL 3.3 core viewer with painter overlay labels), `sheetview.py` (QGraphicsView of the sheets), `settingspanel.py`, `worker.py` (runs the pipeline on a QThread). |
+| `app/` | PySide6 app: `mainwindow.py` (tables, actions, watch/auto-export, help), `preferences.py` (Settings… dialog), `viewer3d.py` (OpenGL 3.3 core viewer with painter overlay labels), `sheetview.py` (QGraphicsView of the sheets), `settingspanel.py`, `worker.py` (runs the pipeline on a QThread). |
 
 ## 5. The joint engine (`joints.py`)
 
@@ -279,6 +295,12 @@ handed to exactly one owner. The invariants in §2 follow from that.
 * **Files** are named `{stem}_cut[_{t}mm][_sheet{n}].{svg,dxf}`. Settings
   are saved next to the design as `{stem}.tabsmith.json`, so re-exports from
   Shapr3D keep every override.
+* **Machines.** `export_all` groups sheets by machine, then thickness, and
+  uses that machine's output settings. Names get `_laser`/`_cnc` only when
+  both machines are used, and `_{t}mm` when one machine cuts several
+  thicknesses, so single-machine designs keep their old names.
+* **Export destination.** Per STEP file in QSettings (`out/<step path>`), or in
+  the project (`output`). Shown and changed in the panel's *Export to*.
 * **Projects** (`project.py`, `*.tabsmith`) are JSON:
   `{"format": "tabsmith-project", "version": 1, "step", "step_absolute", "output", "settings"}`.
   `step` and `output` are relative to the project file. Loading tries `step`,
@@ -315,6 +337,9 @@ Other tests cover:
 * split and pre-split joints (including *Flip*)
 * STEP file variants
 
+`tests/test_machines.py` covers laser/CNC: threshold and per-material choice, kerf only on
+the laser, older files, per-machine sheets and spacing, file names, cache keys, CLI.
+`tests/test_app.py` drives the app offscreen: Materials tab, Settings…, Export to.
 `tests/test_project.py` covers project files: round trip, relative paths when
 the folder moves, the absolute fallback, bad files, the CLI, and the app's
 save/open/unsaved-changes flow (offscreen, dialogs patched). `tests/conftest.py`
@@ -360,18 +385,22 @@ Don't commit user exports.
 
 Ordered by likely value to the user:
 
-1. **Real-world fit tuning.** After the first cuts:
+1. **CNC joints.** Dogbone (or T-bone) relief in inside corners of fingers,
+   slots and halvings for CNC materials, sized from `CncSettings.tool_diameter`.
+   Until then the Issues tab warns. Other CNC-only ideas: tabs/bridges to hold
+   parts, pocketing for halvings, separate inside/outside cut layers.
+2. **Real-world fit tuning.** After the first cuts:
    * check `clearance` and kerf against real parts
    * consider a test-fit generator: a small coupon with several clearances
-2. **Actual material thickness.** Plywood sold as 3 mm is often 2.8–3.2 mm.
+3. **Actual material thickness.** Plywood sold as 3 mm is often 2.8–3.2 mm.
    Option: design at nominal thickness, cut slots for the measured one
    (per-thickness map, like `kerf_table`).
-3. **True-shape nesting.** Parts are currently packed as rectangles.
-4. **Joint editing in the 3D view.** E.g. clicking a joint to flip it. Today
+4. **True-shape nesting.** Parts are currently packed as rectangles.
+5. **Joint editing in the 3D view.** E.g. clicking a joint to flip it. Today
    this is done in the Joints table.
-5. **Non-90° joints** only get a warning. The laser cuts square edges.
-6. **Distribution signing.** Developer ID + notarization (§10).
-7. **Windows/Linux packaging.** The PyInstaller spec mostly works. Only
+6. **Non-90° joints** only get a warning. The laser cuts square edges.
+7. **Distribution signing.** Developer ID + notarization (§10).
+8. **Windows/Linux packaging.** The PyInstaller spec mostly works. Only
    `build_mac.sh` and the `BUNDLE` step are Mac-only.
 
 ## 12. Conventions

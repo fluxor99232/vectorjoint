@@ -62,7 +62,7 @@ class Project:
         return d
 
     @classmethod
-    def from_dict(cls, d: dict, project_path: str) -> "Project":
+    def from_dict(cls, d: dict, project_path: str, base: Settings | None = None) -> "Project":
         if not isinstance(d, dict) or d.get("format") != FORMAT:
             raise ValueError("not a Tabsmith project file")
         if int(d.get("version", 1)) > VERSION:
@@ -75,7 +75,7 @@ class Project:
             step = absolute
         out = d.get("output") or ""
         return cls(step=step,
-                   settings=Settings.from_dict(d.get("settings") or {}),
+                   settings=Settings.from_dict(d.get("settings") or {}, base),
                    output=os.path.normpath(os.path.join(here, out)) if out else "")
 
     def save(self, path: str):
@@ -85,13 +85,14 @@ class Project:
         os.replace(tmp, path)
 
     @classmethod
-    def load(cls, path: str) -> "Project":
+    def load(cls, path: str, base: Settings | None = None) -> "Project":
         """Read a project. Raises ``IOError`` with a readable message on any problem.
-        The linked STEP file may be missing: check ``os.path.exists(project.step)``."""
+        The linked STEP file may be missing: check ``os.path.exists(project.step)``.
+        Settings missing from the file come from ``base`` (see ``Settings.from_dict``)."""
         try:
             with open(path) as f:
                 d = json.load(f)
-            return cls.from_dict(d, path)
+            return cls.from_dict(d, path, base)
         except (OSError, ValueError, TypeError) as e:
             raise IOError(f"Could not open {os.path.basename(path)}: {e}") from e
 

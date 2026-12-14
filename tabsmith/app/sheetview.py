@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QGraphicsItem, QGraphicsPathItem, QGraphicsRectIt
                                QGraphicsSimpleTextItem, QGraphicsView)
 
 from ..flatten import loop_polyline
+from ..settings import PROCESS_NAMES
 from ..text import text_polylines
 
 SHEET_GAP = 40.0
@@ -72,7 +73,9 @@ class SheetView(QGraphicsView):
             r.setPen(sheet_pen)
             r.setZValue(-10)
             sc.addItem(r)
-            cap = QGraphicsSimpleTextItem(f"Sheet {sh.index + 1}  ·  {sh.thickness:g} mm  ·  "
+            ms = settings.machine(sh.process) if hasattr(settings, "machine") else settings
+            cap = QGraphicsSimpleTextItem(f"Sheet {sh.index + 1}  ·  {PROCESS_NAMES.get(sh.process, '')}  ·  "
+                                          f"{sh.thickness:g} mm  ·  "
                                           f"{sh.width:.0f} × {sh.height:.0f} mm  ·  {len(sh.parts)} parts")
             cap.setBrush(QColor(150, 150, 156) if dark else QColor(90, 90, 96))
             f = QFont()
@@ -87,7 +90,7 @@ class SheetView(QGraphicsView):
                 item.setZValue(1)
                 sc.addItem(item)
                 self.items_by_plate.setdefault(pl.part.plate_index, []).append(item)
-                if settings.labels and pl.label_size > 0:
+                if ms.labels and pl.label_size > 0:
                     polys = text_polylines(pl.part.name, pl.label_size, *pl.label_pos, angle=pl.label_angle)
                     if polys:
                         tp = QPainterPath()

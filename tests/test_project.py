@@ -25,7 +25,8 @@ def design(tmp_path):
 
 
 def _settings():
-    s = Settings(sheet_width=600, kerf_in="tabsmith", kerf_table="3: 0.12")
+    s = Settings.from_dict({"laser": {"sheet_width": 600, "kerf_in": "tabsmith", "kerf_table": "3: 0.12"},
+                            "materials": {"3": "cnc"}})
     s.joint_overrides["Left | Front"] = JointOverride(kind="tabs", count=5, flip=True)
     s.part_overrides["Bottom"] = PartOverride(include=False, quantity=2)
     return s
@@ -99,7 +100,8 @@ def test_is_project_path():
 def test_cli_runs_a_project(design, capsys):
     from tabsmith.cli import main
     d, step = design
-    s = Settings(output_format="dxf")
+    s = Settings()
+    s.laser.output_format = "dxf"
     Project(step=step, settings=s, output=str(d / "cuts" / "mybox")).save(str(d / "box.tabsmith"))
     os.makedirs(d / "cuts")
     assert main([str(d / "box.tabsmith"), "-q"]) == 0
@@ -143,7 +145,7 @@ def test_app_save_and_open_project(window, design, monkeypatch):
     w = window
     w.open_file(step)
     assert w.project_path is None and w.path == step
-    w.settings.sheet_width = 321
+    w.settings.laser.sheet_width = 321
     w._settings_edited()                       # plain STEP: goes to the sidecar, no unsaved marker
     assert os.path.exists(os.path.splitext(step)[0] + ".tabsmith.json")
     assert not w.isWindowModified()
@@ -153,28 +155,28 @@ def test_app_save_and_open_project(window, design, monkeypatch):
     assert w.save_project()                    # no project yet: asks where, adds the extension
     assert w.project_path == proj + ".tabsmith"
     assert "variant" in w.windowTitle()
-    assert Project.load(w.project_path).settings.sheet_width == 321
+    assert Project.load(w.project_path).settings.laser.sheet_width == 321
 
     # edits in a project mark it as unsaved and don't touch the sidecar
     sidecar_before = open(os.path.splitext(step)[0] + ".tabsmith.json").read()
-    w.settings.sheet_width = 500
+    w.settings.laser.sheet_width = 500
     w._settings_edited()
     assert w.isWindowModified()
     assert open(os.path.splitext(step)[0] + ".tabsmith.json").read() == sidecar_before
     assert w.save_project()
     assert not w.isWindowModified()
-    assert Project.load(w.project_path).settings.sheet_width == 500
+    assert Project.load(w.project_path).settings.laser.sheet_width == 500
 
     # unsaved changes are offered for saving before opening something else
-    w.settings.sheet_width = 111
+    w.settings.laser.sheet_width = 111
     w._settings_edited()
     w.open_file(step)
     assert w.asked and "variant.tabsmith" in w.asked[-1]
     assert w.project_path is None
-    assert w.settings.sheet_width == 321       # sidecar settings again (the edit was discarded)
+    assert w.settings.laser.sheet_width == 321       # sidecar settings again (the edit was discarded)
 
     # reopening the project restores its settings
     w.open_file(proj + ".tabsmith")
     assert w.project_path == proj + ".tabsmith" and w.path == step
-    assert w.settings.sheet_width == 500
+    assert w.settings.laser.sheet_width == 500
     assert not w.isWindowModified()

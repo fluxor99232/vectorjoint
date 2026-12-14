@@ -39,11 +39,24 @@ your laser software.
 * **3D** view: orbit, pan, pinch-zoom, explode slider, click a part to find it
   on the sheets. Select a joint in the **Joints** list to highlight it.
 * **Sheets** view: exactly what will be exported.
+* **Materials** list: every sheet thickness in the design and the machine that
+  cuts it, **Laser** or **CNC** router. *Auto* follows the threshold in
+  Tabsmith ▸ **Settings…** (by default, materials thicker than 6 mm go to the
+  CNC). Each machine gets its own sheets and files, with its own settings.
 * **Joints** list: per joint, override the type (fingers, tabs, halving, split, butt,
   none), the number of segments, or flip which plate gets which fingers.
 * **Parts** list: leave parts out, set a quantity, or set a corner priority.
 * **Watch File** (on by default): when you re-export the STEP from Shapr3D,
   Tabsmith reloads it. With **Auto-Export** on, it also rewrites the cut files.
+* **Export to** (top of the settings panel): where Export and Auto-Export write
+  the cut files. *Choose…* picks a folder and file name; *Next to STEP File*
+  goes back to the default (`design_cut…` beside the STEP file). It's kept
+  per STEP file, or in the project. *Export As…* sets it too.
+* **Settings panel**: joint settings are shared by both machines (a joint can
+  connect a laser part with a CNC part). Cutting, layout and output settings
+  are on a **Laser** and a **CNC** tab.
+* **Tabsmith ▸ Settings…** (⌘,): the CNC threshold, which applies to every
+  design, and the default settings for designs you open for the first time.
 * Settings and overrides are saved next to the design as
   `design.tabsmith.json`, so they survive every re-export. They are keyed by
   part names. Shapr3D calls every body "Body 01" unless you rename it, so
@@ -98,7 +111,11 @@ tabsmith design.step                        # -> design_cut.svg
 tabsmith design.step -f both --sheet 750x460 --kerf 0.1
 tabsmith design.step --watch                # re-export whenever the file changes
 tabsmith design.tabsmith                    # a saved project: its STEP file, settings and output
+tabsmith design.step --cnc-above 6 --cnc-sheet 2500x1250 --tool 6
 ```
+
+`--sheet` and `--kerf` are laser settings; `--cnc-sheet` and `--tool` are CNC
+settings; `-f` and `--no-labels` apply to both.
 
 Inside the app bundle: `Tabsmith.app/Contents/MacOS/Tabsmith cli design.step --watch`.
 
@@ -116,10 +133,27 @@ tune joints in the app and batch-export from a script.
 | Halving split | Where crossing slots meet (0.5 = half way). |
 | 3-way corners go to | Largest part, or the part with the highest priority (Parts list). |
 | Extend butt joints | Treat plates touching another plate's face as going through it. |
+| **Laser** | |
 | Kerf compensation | **In LightBurn** (default): parts are exported at their true size and LightBurn's Kerf Offset, stored with your material settings, does the rest. **In Tabsmith**: outlines are offset by half the kerf here; switch Kerf Offset off in LightBurn. |
 | Kerf by thickness | Used with *In Tabsmith*: kerf per material thickness, e.g. `3: 0.1, 6: 0.15`. *Other thicknesses* covers the rest. |
 | Sheet width / height | Your bed or stock size (default 750 × 460 mm). Height "Unlimited" makes one strip. |
 | Format | SVG, DXF or both; optionally one file per sheet. |
+| **CNC** | |
+| Tool diameter | End mill diameter (default 6 mm). Parts are never closer than this, whatever *Part spacing* says. Parts are exported at their true size: your CAM software offsets the tool path. |
+| Sheet width / height | Stock sheet size (default 2500 × 1250 mm). |
+| Part spacing / margin | Default 10 mm each. |
+| Format | DXF by default, without engraved names. |
+
+Joint settings and *Thickness tolerance* are shared by both machines; layout
+and output settings exist once per machine.
+
+**Output files.** With both machines in use, file names get `_laser` / `_cnc`,
+e.g. `box_cut_laser.svg` and `box_cut_cnc.dxf`. A machine that cuts several
+thicknesses adds `_3mm`, `_6mm` and so on. With one machine, names are as before.
+
+**CNC limits.** Tabsmith doesn't add dogbone corners yet, so inside corners of
+CNC-cut fingers and slots come out rounded by the tool radius and the joints
+won't close; the Issues tab says so.
 
 ## LightBurn
 

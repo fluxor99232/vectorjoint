@@ -19,11 +19,16 @@ def build_parser():
     ap = argparse.ArgumentParser(prog="tabsmith", description="Finger joints + flat layout from a STEP file")
     ap.add_argument("step", help="STEP file (.step / .stp) or Tabsmith project (.tabsmith)")
     ap.add_argument("-o", "--output", help="output base path (default: the project's, or next to the STEP file)")
-    ap.add_argument("-f", "--format", choices=["svg", "dxf", "both"])
+    ap.add_argument("-f", "--format", choices=["svg", "dxf", "both"], help="output format for both machines")
     ap.add_argument("--finger", type=float, help="finger width in mm (0 = auto)")
-    ap.add_argument("--kerf", type=float, help="compensate this kerf (mm) in Tabsmith instead of LightBurn")
+    ap.add_argument("--kerf", type=float, help="laser: compensate this kerf (mm) in Tabsmith instead of LightBurn")
     ap.add_argument("--clearance", type=float, help="extra gap per finger side in mm")
-    ap.add_argument("--sheet", help="sheet size WxH in mm, e.g. 600x400 (H=0: unlimited)")
+    ap.add_argument("--sheet", help="laser sheet size WxH in mm, e.g. 600x400 (H=0: unlimited)")
+    ap.add_argument("--cnc-sheet", help="CNC sheet size WxH in mm, e.g. 2500x1250")
+    ap.add_argument("--tool", type=float, help="CNC tool diameter in mm (minimum part spacing)")
+    ap.add_argument("--cnc-above", type=float,
+                    help="materials thicker than this (mm) are cut on the CNC router, unless the "
+                         "design's settings choose otherwise per thickness")
     ap.add_argument("--no-labels", action="store_true")
     ap.add_argument("--no-extend", action="store_true", help="don't extend butt joints")
     ap.add_argument("--settings", help="settings JSON (default: the project's, or the sidecar next to the STEP)")
@@ -40,21 +45,31 @@ def settings_from_args(a) -> Settings:
     else:
         s = project.settings
     if a.format:
-        s.output_format = a.format
+        s.laser.output_format = s.cnc.output_format = a.format
     if a.finger is not None:
         s.finger_width = a.finger
     if a.kerf is not None:
-        s.kerf, s.kerf_table, s.kerf_in = a.kerf, "", "tabsmith"
+        s.laser.kerf, s.laser.kerf_table, s.laser.kerf_in = a.kerf, "", "tabsmith"
     if a.clearance is not None:
         s.clearance = a.clearance
     if a.sheet:
-        w, h = a.sheet.lower().split("x")
-        s.sheet_width, s.sheet_height = float(w), float(h)
+        s.laser.sheet_width, s.laser.sheet_height = _size(a.sheet)
+    if a.cnc_sheet:
+        s.cnc.sheet_width, s.cnc.sheet_height = _size(a.cnc_sheet)
+    if a.tool is not None:
+        s.cnc.tool_diameter = a.tool
+    if a.cnc_above is not None:
+        s.cnc_above = a.cnc_above
     if a.no_labels:
-        s.labels = False
+        s.laser.labels = s.cnc.labels = False
     if a.no_extend:
         s.extend_butt_joints = False
     return s
+
+
+def _size(text):
+    w, h = text.lower().split("x")
+    return float(w), float(h)
 
 
 def run_once(a) -> int:

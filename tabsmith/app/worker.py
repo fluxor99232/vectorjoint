@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 from ..layout import normalise
 from ..mesh import tessellate
 from ..pipeline import Pipeline
-from ..settings import Settings
+from ..settings import Settings, material_key
 
 
 class Worker(QObject):
@@ -50,7 +50,19 @@ class Worker(QObject):
                 if part.outer:
                     _, _, w, h = normalise(part)
                     sizes[part.plate_index] = (w, h)
+            materials = {}
+            for p in res.plates:
+                m = materials.setdefault(material_key(p.thickness), {
+                    "key": material_key(p.thickness), "thickness": p.thickness, "parts": 0, "sheets": 0,
+                    "process": s.process_for(p.thickness), "auto_process": s.auto_process(p.thickness),
+                    "chosen": material_key(p.thickness) in s.materials})
+                m["parts"] += 1
+            for sh in res.sheets:
+                m = materials.get(material_key(sh.thickness))
+                if m:
+                    m["sheets"] += 1
             payload = {
+                "materials": sorted(materials.values(), key=lambda m: m["thickness"]),
                 "path": res.path,
                 "plates": [{"index": p.index, "name": p.name, "thickness": p.thickness,
                             "size": sizes.get(p.index), "warnings": list(p.warnings)} for p in res.plates],

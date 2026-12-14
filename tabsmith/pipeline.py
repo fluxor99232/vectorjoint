@@ -9,14 +9,15 @@ from . import joints as J
 from .flatten import Part2D, flatten
 from .layout import Sheet, layout, place_label
 from .plates import Plate, analyse_solid, auto_name
-from .settings import Settings
+from .settings import PROCESS_NAMES, PROCESSES, Settings
 from .stepio import read_step
 
-# settings that only affect a given stage (anything else re-runs the joints)
-FLATTEN_KEYS = {"kerf", "kerf_in", "kerf_table"}
-LAYOUT_KEYS = {"sheet_width", "sheet_height", "spacing", "margin", "allow_rotation",
-               "group_by_thickness", "labels", "label_height"}
-OUTPUT_KEYS = {"draw_sheet_outline", "output_format", "file_per_sheet"}
+# Settings that only affect a later stage; anything else re-runs the joints.
+# Which machine cuts a material, and all per-machine settings (kerf, sheets,
+# output), never change the 3D joints.
+MACHINE_KEYS = {"cnc_above", "materials", "laser", "cnc"}
+FLATTEN_KEYS = {"kerf", "kerf_in", "kerf_table"}                 # per machine
+OUTPUT_KEYS = {"draw_sheet_outline", "output_format", "file_per_sheet"}  # per machine
 
 
 @dataclass
@@ -36,13 +37,22 @@ class Result:
 def _joint_relevant(s: Settings) -> dict:
     d = s.to_dict()
     d["part_overrides"] = {k: v.get("priority", 0) for k, v in d["part_overrides"].items()}
-    for k in FLATTEN_KEYS | LAYOUT_KEYS | OUTPUT_KEYS:
+    for k in MACHINE_KEYS:
         d.pop(k, None)
     return d
 
 
+def _flatten_relevant(s: Settings, plates) -> tuple:
+    # kerf depends on the laser's kerf settings and on which plates are laser-cut
+    return (repr({k: getattr(s.laser, k) for k in FLATTEN_KEYS}),
+            tuple(s.process_for(p.thickness) for p in plates))
+
+
 def _layout_relevant(s: Settings) -> dict:
-    d = {k: getattr(s, k) for k in LAYOUT_KEYS}
+    d = {}
+    for proc in PROCESSES:
+        m = s.machine(proc).__dict__
+        d[proc] = {k: v for k, v in m.items() if k not in FLATTEN_KEYS | OUTPUT_KEYS}
     d["parts"] = {k: (v.include, v.quantity) for k, v in s.part_overrides.items()}
     return d
 
@@ -72,9 +82,6 @@ class Pipeline:
         res = self.result
         s = settings
         jk = repr(_joint_relevant(s))
-        fk = (jk, s.kerf_in, s.kerf_table, s.kerf)
-        lk = (fk, repr(_layout_relevant(s)))
-
         if jk != self._joint_key:
             t = time.time()
             if progress:
@@ -102,6 +109,8 @@ class Pipeline:
             self.joint_version += 1
             res.timings["joints"] = time.time() - t
 
+        fk = (jk, _flatten_relevant(s, res.plates))
+        lk = (fk, repr(_layout_relevant(s)))
         if fk != self._flat_key:
             t = time.time()
             if progress:
@@ -127,11 +136,28 @@ class Pipeline:
                     cp = copy.copy(part)
                     cp.copy = c + 1
                     todo.append(cp)
-            sheets, lw = layout(todo, s)
-            if s.labels:
-                for sh in sheets:
-                    for pl in sh.parts:
-                        place_label(pl, pl.part.name, s.label_height)
+            sheets, lw = [], []
+            for proc in PROCESSES:
+                group = [p for p in todo if s.process_for(p.thickness) == proc]
+                if not group:
+                    continue
+                m = s.machine(proc)
+                psheets, pw = layout(group, m.layout_view() if proc == "cnc" else m)
+                lw += [f"{PROCESS_NAMES[proc]}: {w}" for w in pw]
+                for sh in psheets:
+                    sh.process = proc
+                    if m.labels:
+                        for pl in sh.parts:
+                            place_label(pl, pl.part.name, m.label_height)
+                sheets += psheets
+            for i, sh in enumerate(sheets):
+                sh.index = i
+                for pl in sh.parts:
+                    pl.sheet = i
+            if any(sh.process == "cnc" for sh in sheets) and s.cnc.tool_diameter > 0:
+                lw.append(f"CNC: inside corners come out rounded by the {s.cnc.tool_diameter:g} mm tool, "
+                          "so fingers and slots won't close fully. Tabsmith doesn't add dogbone "
+                          "corners yet.")
             res.sheets = sheets
             res.layout_warnings = lw
             self._layout_key = lk
