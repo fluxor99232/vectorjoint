@@ -158,9 +158,7 @@ class Pipeline:
                 try:
                     p.shape, notes = R.add_reliefs(p, regions, s.cnc.tool_diameter, s.cnc.relief,
                                                    s.cnc.relief_corners, tol=0.3 + s.clearance,
-                                                   pockets=p.pockets,
-                                                   no_relief=[j.region for j in res.joints if j.kind == "dado"
-                                                              and p.index in j.dado[:2]])
+                                                   pockets=p.pockets)
                     if p.pockets:
                         p.pockets = P.match(pocket_floors(p), p.pockets)
                 except Exception as e:  # keep the part without reliefs

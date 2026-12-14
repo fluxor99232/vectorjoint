@@ -207,7 +207,7 @@ handed to exactly one owner. The invariants in §2 follow from that.
    * **tabs:** the pierced plate owns the end segments, so slots are closed.
    * **dado** (hidden; `_wants_dado`: auto tabs with `cnc.t_joints == "dado"`
      and a CNC slot plate, or the override): `_dado_plan` sets `Joint.dado =
-     (grooved, inserted, depth, side, setback, overcut)` or gives the reason it
+     (grooved, inserted, depth, side, setback)` or gives the reason it
      can't (not a T-joint, grooved plate on the laser, groove narrower than
      the tool, under `MIN_DADO_WALL` to an edge across the groove by probes,
      joint shorter than `2·setback + 2·tool`); then it falls back to tabs (a
@@ -228,11 +228,11 @@ handed to exactly one owner. The invariants in §2 follow from that.
    * Each segment's piece of the core is removed from every member that
      doesn't own it, widened by `clearance/2` at interior boundaries.
    * Dado: `_dado_slab` is the half space beyond the groove floor. The
-     grooved plate loses core ∩ slab over the tongue's length plus `overcut`
-     (the tool radius) at each end, widened by `clearance` across
-     (`translate`). The inserted plate keeps only core ∩ slab over the tongue.
-     The overcut ends are air nobody gets (the volume check's tolerance
-     covers it). `_dado_corners`: an inserted plate never owns a 3-way corner
+     grooved plate loses core ∩ slab over the tongue's length, widened by
+     `clearance` across (`translate`). The inserted plate keeps only that
+     (without the clearance): the tongue. Corner reliefs come later, as for
+     any joint (the setback keeps a tool radius + `MIN_DADO_WALL` for a
+     T-bone past the groove's end). `_dado_corners`: an inserted plate never owns a 3-way corner
      with its grooved plate. `_dado_notes`: dados in both faces.
    * Corner regions are removed from every plate except the owner.
    * One `cut_many` per plate, then `unify`.
@@ -519,9 +519,8 @@ Don't commit user exports.
 * **Reliefs.** `add_reliefs(pockets=...)` plans reliefs on each floor's loops,
   reversed (the pocket is the air), following `relief_corners` (only with
   "all": the user expects "joint corners" to leave plain pockets alone).
-  Corners on the through outline get none. `no_relief=` (the plate's dado
-  regions): corners near those and no other region get none, in pockets and
-  outlines alike (the grooves' overcut ends, the tongues' shoulder steps). They are
+  Dado grooves are at joints, so they get reliefs with "joint corners" too.
+  Corners on the through outline get none. They are
   cuts them as cylinders from the floor to 1 mm past the open face
   (`_cut_3d` takes `(x, y, z0, z1)`). Pocketed plates aren't prisms, so they
   take the 3D path. Afterwards `pockets.match` finds the (now larger) floors

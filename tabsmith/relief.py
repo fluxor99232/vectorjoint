@@ -179,39 +179,26 @@ def _point_near(shape, p, tol) -> bool:
     return d.IsDone() and d.Value() <= tol
 
 
-def add_reliefs(plate, regions, tool: float, style: str, corners: str, tol: float = 0.3, pockets=(),
-                no_relief=()):
+def add_reliefs(plate, regions, tool: float, style: str, corners: str, tol: float = 0.3, pockets=()):
     """Cut corner reliefs into ``plate.shape``. Returns (new shape, notes).
 
     ``regions``: joint and 3-way corner regions (solids) near which a corner
     counts as a joint corner, when ``corners == "joints"``.
     ``pockets``: supported pocket floors (flatten.Floor). Their inside corners
-    follow ``corners`` like any other (pockets aren't joints: reliefs only
-    with "all"). Corners on the part's outline need none. Pocket reliefs are
-    cut from the pocket's floor to the face it opens to.
-    ``no_relief``: regions (of the ``regions``) whose corners get no relief
-    wherever they are: hidden dados, whose groove is overcut at both ends
-    instead, under the inserted part's shoulders. A corner also near another
-    region still gets one."""
+    follow ``corners`` like any other: dado grooves are at joints, other
+    pockets only get reliefs with "all". Corners on the part's outline need
+    none. Pocket reliefs are cut from the pocket's floor to the face it opens to."""
     notes = []
     if tool <= 0 or style == "none":
         return plate.shape, notes
     fs = section_faces(plate)
     if not fs:
         return plate.shape, notes
-    skip_ids = {id(rg) for rg in no_relief}
-    others = [rg for rg in regions if id(rg) not in skip_ids]
-
-    def near(rgs, x, y):
-        p = local_to_world(plate, x, y)
-        return any(_point_near(rg, p, tol) for rg in rgs)
-
     is_joint = None
-    if corners != "all" or no_relief:
+    if corners != "all":
         def is_joint(x, y):
-            if no_relief and near(no_relief, x, y) and not near(others, x, y):
-                return False
-            return corners == "all" or near(others, x, y)
+            p = local_to_world(plate, x, y)
+            return any(_point_near(rg, p, tol) for rg in regions)
 
     centres, skipped = [], 0
     for f in fs:

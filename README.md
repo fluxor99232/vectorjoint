@@ -238,11 +238,11 @@ Model it as before (the shelf stops at the side's face, or runs into it).
   groove is a closed pocket that never reaches an edge or another joint, so
   nothing shows from the front either.
 * The groove is as wide as the inserted part plus *Finger clearance*, *Dado
-  depth* deep, and a tool radius longer than the tongue at each end: the
-  tool's round ends then clear the square tongue, and no relief is needed.
-  Those ends are under the shoulders. Layer `POCKET_A_…`, the grooved face up.
-* Grooves are rectangles in the file: your CAM software rounds their corners
-  with the tool.
+  depth* deep and as long as the tongue. Layer `POCKET_A_…`, the grooved face up.
+* Corner reliefs work as everywhere else: the groove's corners and the steps
+  at the tongue's ends get dogbones or T-bones, in the files and the 3D view.
+  T-bones keep them out of sight: they run along the groove and into the
+  tongue's end. Dogbones can show as a small notch at the ends of the joint.
 * A part with grooves in both faces gets a note in the Joints list: it has to
   be machined from both sides (its B pockets).
 * A T-joint stays tabs and slots where a hidden dado doesn't work: the grooved

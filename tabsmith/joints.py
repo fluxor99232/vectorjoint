@@ -100,7 +100,7 @@ class Joint:
     open_b: tuple = (True, True)
     split: int = -1                    # split joints: index of the plate that is cut in two
     partner: int = -1                  # pre-split joints: second half (coplanar with a), b is crossed
-    dado: tuple = ()                   # dado joints: (grooved, inserted, depth, side, setback, overcut)
+    dado: tuple = ()                   # dado joints: (grooved, inserted, depth, side, setback)
 
     @property
     def length(self) -> float:
@@ -416,9 +416,9 @@ def _dado_plan(jt: Joint, plates, settings: Settings) -> str:
     width = I.thickness + max(0.0, settings.clearance)
     if tool > width + 1e-6:
         return f"the groove ({width:g} mm) is narrower than the {tool:g} mm tool"
-    # hidden dado: the tongue stops `setback` short of both ends of the joint, the
-    # groove a tool radius past the tongue (so its rounded ends clear the square tongue),
-    # both under the inserted part's shoulders
+    # hidden dado: tongue and groove stop `setback` short of both ends of the joint;
+    # the groove's corners get the usual corner reliefs (a T-bone reaches a tool
+    # radius past the groove's end), so keep that much plus a wall
     r = tool / 2
     setback = max(settings.cnc.dado_setback, r + MIN_DADO_WALL)
     need = 2 * setback + 2 * tool
@@ -437,7 +437,7 @@ def _dado_plan(jt: Joint, plates, settings: Settings) -> str:
         for sgn in (1, -1):
             if not point_in_solid(G.extended, base + u * sgn * (width / 2 + MIN_DADO_WALL)):
                 return f"the groove would run along an edge of '{G.name}'"
-    jt.dado = (grooved, ins, depth, side, setback, r)
+    jt.dado = (grooved, ins, depth, side, setback)
     return ""
 
 
@@ -483,7 +483,7 @@ def segment_joint_kind(jt: Joint, plates: list[Plate], settings: Settings, kind:
             if kind != "tabs":
                 return segment_joint_kind(jt, plates, settings, kind, ov)
         else:
-            grooved, ins, _, _, setback, _ = jt.dado
+            grooved, ins, _, _, setback = jt.dado
             jt.segments = [Segment(jt.s0, jt.s0 + setback, grooved),
                            Segment(jt.s0 + setback, jt.s1 - setback, ins),
                            Segment(jt.s1 - setback, jt.s1, grooved)]
@@ -701,7 +701,7 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
             continue
         size = 4 * max(plates[jt.a].thickness, plates[jt.b].thickness) + 10
         if jt.kind == "dado":
-            grooved, ins, depth, side, setback, over = jt.dado
+            grooved, ins, depth, side, setback = jt.dado
             big = 4 * float(np.linalg.norm(bbox(jt.region)[1] - bbox(jt.region)[0])) + size
             slab = _dado_slab(jt, plates, big)
             t0, t1 = jt.s0 + setback, jt.s1 - setback
@@ -710,8 +710,8 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
                 # clearance across the groove: cl/2 on each side of the inserted part
                 n_i = np.asarray(plates[ins].normal, float) * (cl / 2)
                 region = fuse_many([region, translate(region, n_i), translate(region, -n_i)])
-            # the groove: the tongue's length plus the overcut at both ends
-            groove = common(common(region, slab), _slab(jt, t0 - over, t1 + over, big))
+            # the groove: as long as the tongue (corner reliefs come later, as everywhere)
+            groove = common(common(region, slab), _slab(jt, t0, t1, big))
             removals[grooved].append(common(groove, plates[grooved].extended) if cl > 0 else groove)
             # the inserted part keeps only the tongue: the shoulders sit on the face
             tongue = common(common(jt.region, slab), _slab(jt, t0, t1, big))

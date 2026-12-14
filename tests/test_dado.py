@@ -1,8 +1,7 @@
 """Dado joints: T-joints into CNC parts made as hidden dados instead of tabs
 and slots. The inserted part keeps a tongue that stops short of both ends of
-the joint; the groove is a closed pocket in the grooved part, a tool radius
-longer than the tongue at each end, so the pocket pipeline (layers, reach
-check, A/B sides) handles the rest and no relief is needed."""
+the joint; the groove is a closed pocket in the grooved part, so the pocket
+pipeline (layers, reliefs, reach check, A/B sides) handles the rest."""
 import os
 import sys
 
@@ -42,8 +41,7 @@ def dado(**kw):
 
 
 def check_valid(res):
-    """The invariants of test_joints_are_valid. The groove's overcut ends are
-    air nobody gets: a few hundred mm^3, within the tolerance."""
+    """The invariants of test_joints_are_valid."""
     for i, a in enumerate(res.plates):
         for b in res.plates[i + 1:]:
             assert volume(common(a.jointed, b.jointed)) < 1e-2, (a.name, b.name)
@@ -73,8 +71,8 @@ def test_t_joints_become_dados(shelf):
         want = [("A", 1.98)] * (2 if name == "Back" else 1)       # the back has the shelf's and the divider's
         assert [(pk.side, round(pk.depth, 2)) for pk in parts[name].pockets] == want, name
         assert not parts[name].holes, name
-        # closed rectangles, no reliefs: their ends are under the shoulders
-        assert all([len(lp) for lp in pk.loops] == [4] for pk in parts[name].pockets), name
+        # closed, relieved at the corners like any joint (more than 4 vertices)
+        assert all(len(pk.loops) == 1 and len(pk.loops[0]) > 4 for pk in parts[name].pockets), name
     # the grooved face is laid out facing up
     assert parts["Side R"].flipped and not parts["Side L"].flipped
     # inserted parts end in a plain tongue: no tabs, no pockets
@@ -89,29 +87,30 @@ def groove_in_side(res):
 
 
 def test_groove_volume_and_depth(shelf):
-    res = shelf.run(dado(dado_depth=50))
-    # the joint is 194 mm long; the tongue stops 10 mm short of both ends (174 mm)
-    # and goes 3 mm into the side; the groove is 3 mm (the tool radius) longer at each end
-    assert groove_in_side(res) == pytest.approx(6 * 3 * 180, rel=1e-3)
+    res = shelf.run(dado(dado_depth=50, relief="none"))
+    # the joint is 194 mm long; tongue and groove stop 10 mm short of both ends
+    # (174 mm), 3 mm deep
+    assert groove_in_side(res) == pytest.approx(6 * 3 * 174, rel=1e-3)
     plates = {p.name: p for p in res.plates}
     assert volume(common(plates["Shelf"].jointed, plates["Side L"].extended)) == pytest.approx(6 * 3 * 174, rel=1e-3)
-    # the groove keeps 7 mm from the front edge and from the back panel's joint
+    # the groove keeps 10 mm from the front edge and from the back panel's joint
     (lp,) = by_name(res)["Side L"].pockets[0].loops
     ys = sorted(abs(p[1]) for p in lp)
-    assert ys[0] == pytest.approx(7) and ys[-1] == pytest.approx(187)
+    assert len(lp) == 4 and ys[0] == pytest.approx(10) and ys[-1] == pytest.approx(184)
 
 
-def test_no_reliefs_at_hidden_dados(shelf):
+def test_reliefs_like_any_joint(shelf):
     plain = by_name(shelf.run(dado(relief="none")))
-    relieved = by_name(shelf.run(dado(relief="dogbone", relief_corners="all")))
-    for name, part in relieved.items():
-        # neither in the grooves nor at the steps of the inserted parts' shoulders
-        assert [len(lp) for pk in part.pockets for lp in pk.loops] == \
-            [len(lp) for pk in plain[name].pockets for lp in pk.loops], name
-    assert len(relieved["Divider"].outer) == len(plain["Divider"].outer) == 16
-    # the tool reaches everything that matters
-    for part in relieved.values():
-        assert not part.uncut, part.name
+    for style in ("dogbone", "tbone"):
+        relieved = by_name(shelf.run(dado(relief=style)))
+        # the groove's corners and the steps of the inserted parts' shoulders get
+        # reliefs, so the 3D view and the files show what's machined
+        assert len(relieved["Side L"].pockets[0].loops[0]) > len(plain["Side L"].pockets[0].loops[0]), style
+        assert len(relieved["Divider"].outer) > len(plain["Divider"].outer) == 16, style
+        # the tool reaches everything
+        for part in relieved.values():
+            assert not part.uncut, (style, part.name)
+    assert shelf.all_warnings() == []
 
 
 def test_clearance_widens_the_groove(shelf):
@@ -119,7 +118,7 @@ def test_clearance_widens_the_groove(shelf):
     s.clearance = 0.2
     res = shelf.run(s)
     check_valid(res)
-    assert groove_in_side(res) == pytest.approx(6.2 * 1.98 * 180, rel=2e-3)
+    assert groove_in_side(res) == pytest.approx(6.2 * 1.98 * 174, rel=2e-3)
 
 
 def test_fallbacks(shelf):
