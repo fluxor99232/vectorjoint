@@ -145,3 +145,6 @@ packaging/      PyInstaller spec, macOS build script, icon
 ```
 
 Run the tests with `python -m pytest tests`.
+
+Continuing development? Start with the **[developer guide](docs/DEVELOPMENT.md)**:
+how the joint engine works, what has been verified, known quirks and open ideas.

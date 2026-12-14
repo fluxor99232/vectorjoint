@@ -54,7 +54,7 @@ _pnt = _static(BRep_Tool, "Pnt")
 
 MIN_VOL = 1e-3   # mm^3
 
-KINDS = ("fingers", "tabs", "halving", "butt", "none")
+KINDS = ("fingers", "tabs", "halving", "split", "butt", "none")
 
 
 def vertices(shape) -> np.ndarray:
