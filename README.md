@@ -212,9 +212,10 @@ on their own layers, one per side and depth: `POCKET_A_10mm`,
   side only is laid out with that side up, so all its pockets are on A. A
   part with pockets on both sides gets A and B; B pockets are drawn as seen
   from A (mirror them in your CAM software when you turn the sheet over).
-* Inside corners of pockets get the same corner reliefs as joints (whatever
-  *Relief at* says), cut only as deep as the pocket. Areas of a pocket the
-  tool can't reach are hatched and listed in Issues.
+* Pockets on opposite sides may overlap; the material left between them is kept.
+* Inside corners of pockets get corner reliefs with *Relief at: All inside
+  corners* (like any other cutout that isn't a joint), cut only as deep as the
+  pocket. Areas of a pocket the tool can't reach are hatched and listed in Issues.
 * Screw holes keep *Distance to cuts* from pockets too.
 * For now, only pockets clear of the part's edges and joints are supported.
   Others (a rabbet along an edge, a dado that another part sits in) are left

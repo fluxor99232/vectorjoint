@@ -184,9 +184,9 @@ def add_reliefs(plate, regions, tool: float, style: str, corners: str, tol: floa
 
     ``regions``: joint and 3-way corner regions (solids) near which a corner
     counts as a joint corner, when ``corners == "joints"``.
-    ``pockets``: supported pocket floors (flatten.Floor). Their inside corners
-    always get reliefs (a pocket usually holds something with square corners),
-    cut from the pocket's floor to the face it opens to."""
+    ``pockets``: supported pocket floors (flatten.Floor). Like other cutouts,
+    their inside corners get reliefs with ``corners == "all"`` (pockets aren't
+    joints yet), cut from the pocket's floor to the face it opens to."""
     notes = []
     if tool <= 0 or style == "none":
         return plate.shape, notes
@@ -214,7 +214,7 @@ def add_reliefs(plate, regions, tool: float, style: str, corners: str, tol: floa
     # pockets: the pocket is the air, so reverse its loops to keep material on the left
     half = plate.thickness / 2
     pocket_centres, pskipped = [], 0
-    for fl in pockets:
+    for fl in (pockets if corners == "all" else ()):
         outer, islands = face_loops(fl.face)
         if not outer:
             continue

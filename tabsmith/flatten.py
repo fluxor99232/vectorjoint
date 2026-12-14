@@ -303,8 +303,15 @@ def _section_faces(plate: Plate, shape):
                                 to_face(transform(f, down))))
     if not floors:
         return _plane_section(local, 0.0), []
-    # pockets: the through profile is wherever there's material near either face
-    near = _plane_section(local, half - eps) + _plane_section(local, -half + eps)
+    # pockets: the through profile is wherever there's material at any depth.
+    # Between two consecutive floor levels the section doesn't change, so one
+    # section per slab covers it (two pockets on opposite faces that overlap
+    # leave material between them, not a hole)
+    zs = sorted({-half, half} | {round(half - f.depth if f.side == "top" else f.depth - half, 6) for f in floors})
+    near = []
+    for z0, z1 in zip(zs, zs[1:]):
+        if z1 - z0 > 2 * eps:
+            near += _plane_section(local, (z0 + z1) / 2)
     if not near:
         return [], floors
     fs = [f for f in faces(unify(fuse_many(near))) if area(f) > 1e-4]

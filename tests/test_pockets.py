@@ -57,6 +57,7 @@ def test_pockets_are_recognised(box):
     assert [(pk.side, pk.depth) for pk in parts["Back"].pockets] == [("A", 6.0)]
     # pockets on both faces: the plate's top stays up, the other side is B
     assert [(pk.side, pk.depth) for pk in parts["Bottom"].pockets] == [("A", 8.0), ("B", 5.0)]
+    # the two overlap (8 + 5 mm of 18): material stays between them, no hole
     assert not parts["Bottom"].flipped and not parts["Bottom"].holes
     # a pocket open to an edge isn't supported: left out, and said so
     assert not parts["Left"].pockets
@@ -71,10 +72,15 @@ def test_pocket_corners_get_reliefs_only_down_to_the_floor(box):
     plate = [p for p in res.plates if p.name == "Back"][0]
     assert volume(plate.shape) == pytest.approx(volume(plate.jointed))
 
+    # like other cutouts, pockets get reliefs only with "all inside corners"
     res = box.run(cnc(relief="dogbone", relief_corners="joints"))
+    (pk,) = by_name(res)["Back"].pockets
+    assert len(pk.loops[0]) == 4
+
+    res = box.run(cnc(relief="dogbone", relief_corners="all"))
     back = by_name(res)["Back"]
     (pk,) = back.pockets
-    assert len(pk.loops[0]) == 4 + 4 * 2             # pockets get reliefs even at "joint corners"
+    assert len(pk.loops[0]) == 4 + 4 * 2
     assert not back.holes                            # their dogbones don't cut through
     plate = [p for p in res.plates if p.name == "Back"][0]
     # material removed around the pocket = extra floor area x 6 mm: the

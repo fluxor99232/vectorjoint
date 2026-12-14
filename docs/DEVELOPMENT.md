@@ -486,9 +486,13 @@ Don't commit user exports.
   with normal ±z strictly between the faces is a pocket floor
   (`flatten.Floor`: side `top`/`bottom` by the floor's normal, depth from that
   face, face moved to z = 0). Cached with the section per shape.
-* **Through profile.** With floors present, `section_faces` is the union of the
-  sections just inside both faces (`eps = min(0.02, t/20)`), so a pocket never
-  shows up as a hole however deep it is. Without floors it's the mid section
+* **Through profile.** With floors present, `section_faces` is the union of one
+  section per slab between consecutive floor levels (and the two faces): the
+  plate's footprint. So a pocket never shows up as a hole however deep it is,
+  and pockets on opposite faces that overlap keep the material between them
+  (sections only near the two faces made that a hole once: a user's box).
+  Where opposite pockets together go through, there's no material in any
+  slab and it is a hole. Without floors it's the mid section
   as before. `analyse_solid` no longer warns "not a simple plate" when the
   difference is explained by floors.
 * **Supported** (`check_floors`, in the relief stage, on the jointed shape):
@@ -497,7 +501,8 @@ Don't commit user exports.
   the through profile already treats them as solid. Laser plates drop all.
   Result: `Plate.pockets`.
 * **Reliefs.** `add_reliefs(pockets=...)` plans reliefs on each floor's loops,
-  reversed (the pocket is the air), in every mode of `relief_corners`, and
+  reversed (the pocket is the air), only with `relief_corners == "all"`
+  (pockets aren't joints yet; the user expects "joint corners" to leave them), and
   cuts them as cylinders from the floor to 1 mm past the open face
   (`_cut_3d` takes `(x, y, z0, z1)`). Pocketed plates aren't prisms, so they
   take the 3D path. Afterwards `pockets.match` finds the (now larger) floors
