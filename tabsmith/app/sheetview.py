@@ -127,6 +127,19 @@ class SheetView(QGraphicsView):
                     ins = sc.addPath(loops_path(pl.loops[pl.outer_count:], H, ox), inside_pen)
                     ins.setZValue(1.5)
                     self._items.append(ins)
+                if pl.pockets:
+                    pc = QColor(layer_color(ms, "pocket_color"))
+                    fill = QColor(pc)
+                    fill.setAlpha(45)
+                    for pk in pl.pockets:
+                        pp = pen(pc.name())
+                        if pk.side == "B":
+                            pp.setStyle(Qt.DashLine)
+                        pi = sc.addPath(loops_path(pk.loops, H, ox), pp, QBrush(fill))
+                        pi.setZValue(1.2)
+                        pi.setToolTip(f"{pl.part.name}: pocket {pk.depth:g} mm deep, side {pk.side}"
+                                      + (" (facing down)" if pk.side == "B" else ""))
+                        self._items.append(pi)
                 if pl.uncut:
                     # CNC: areas the tool can't reach (hatched, so it isn't mistaken for a layer colour)
                     bad = sc.addPath(loops_path(pl.uncut, H, ox), QPen(QColor(230, 120, 0), 0),

@@ -179,11 +179,14 @@ def _point_near(shape, p, tol) -> bool:
     return d.IsDone() and d.Value() <= tol
 
 
-def add_reliefs(plate, regions, tool: float, style: str, corners: str, tol: float = 0.3):
+def add_reliefs(plate, regions, tool: float, style: str, corners: str, tol: float = 0.3, pockets=()):
     """Cut corner reliefs into ``plate.shape``. Returns (new shape, notes).
 
     ``regions``: joint and 3-way corner regions (solids) near which a corner
-    counts as a joint corner, when ``corners == "joints"``."""
+    counts as a joint corner, when ``corners == "joints"``.
+    ``pockets``: supported pocket floors (flatten.Floor). Their inside corners
+    always get reliefs (a pocket usually holds something with square corners),
+    cut from the pocket's floor to the face it opens to."""
     notes = []
     if tool <= 0 or style == "none":
         return plate.shape, notes
@@ -208,11 +211,27 @@ def add_reliefs(plate, regions, tool: float, style: str, corners: str, tol: floa
     if skipped:
         notes.append(f"{skipped} inside corner{'s' if skipped != 1 else ''} in slots or notches narrower "
                      f"than the {tool:g} mm tool got no relief")
-    if not centres:
+    # pockets: the pocket is the air, so reverse its loops to keep material on the left
+    half = plate.thickness / 2
+    pocket_centres, pskipped = [], 0
+    for fl in pockets:
+        outer, islands = face_loops(fl.face)
+        if not outer:
+            continue
+        loops = [_orient(outer, False)] + [_orient(h, True) for h in islands]
+        c, sk = plan_reliefs(loops, tool, style, None)
+        z = half - fl.depth if fl.side == "top" else fl.depth - half
+        z0, z1 = (z, half + 1.0) if fl.side == "top" else (-half - 1.0, z)
+        pocket_centres += [(x, y, z0, z1) for x, y in c]
+        pskipped += sk
+    if pskipped:
+        notes.append(f"{pskipped} inside corner{'s' if pskipped != 1 else ''} of pockets narrower than the "
+                     f"{tool:g} mm tool got no relief")
+    if not centres and not pocket_centres:
         return plate.shape, notes
-    shape = _cut_2d(plate, fs, centres, tool / 2)
+    shape = _cut_2d(plate, fs, centres, tool / 2) if not pocket_centres else None
     if shape is None:
-        shape = _cut_3d(plate, centres, tool / 2)
+        shape = _cut_3d(plate, [(x, y, -half - 1.0, half + 1.0) for x, y in centres] + pocket_centres, tool / 2)
     if shape is _SPLIT:
         notes.append("corner reliefs would cut the part in pieces; left them out")
         return plate.shape, notes
@@ -255,9 +274,9 @@ def _cut_2d(plate, fs, centres, r):
 
 
 def _cut_3d(plate, centres, r):
-    h = plate.thickness + 2.0
-    cyl = [BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(cx, cy, -h / 2), gp_Dir(0, 0, 1)), r, h).Shape()
-           for cx, cy in centres]
+    """centres: (x, y, z0, z1) in the plate frame; each relief is a cylinder from z0 to z1."""
+    cyl = [BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(cx, cy, z0), gp_Dir(0, 0, 1)), r, z1 - z0).Shape()
+           for cx, cy, z0, z1 in centres]
     origin, xd, yd, n = _frame(plate)
     to_world = frame_trsf(origin, xd, yd, n).Inverted()
     tools = [transform(c, to_world) for c in cyl]
@@ -334,6 +353,26 @@ def unreachable(part_faces, tool: float, min_area: float | None = None):
             swept += _offset(f, r)
     left = cut_many(big, swept + list(part_faces))  # air the tool never touches
     return [f for f in faces(left) if area(f) > min_area]
+
+
+def unreachable_in(region, tool: float):
+    """Areas of a pocket (``region``: its floor face) the tool can't reach."""
+    lo, hi = bbox(region)
+    m = tool + 2
+    around = cut_many(_rect(lo[0] - m, lo[1] - m, hi[0] + m, hi[1] + m), [region])
+    return unreachable(faces(around), tool)
+
+
+def describe_unreachable_pocket(face, floor, tool: float) -> str:
+    lp = face_loop(face)
+    pts = loop_polyline(lp, 10) if lp else []
+    w = h = 0.0
+    if pts:
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        w, h = max(xs) - min(xs), max(ys) - min(ys)
+    return (f"the {tool:g} mm tool can't reach a {min(w, h):.1f} × {max(w, h):.1f} mm area of the "
+            f"{floor.depth:g} mm deep pocket on the {floor.side} face. Use a tool of at most "
+            f"{math.floor(min(w, h) * 10) / 10:g} mm.")
 
 
 def face_loop(face):

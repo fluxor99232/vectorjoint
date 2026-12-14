@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 
 from . import joints as J
 from . import relief as R
-from .flatten import Part2D, flatten
+from . import pockets as P
+from .flatten import Part2D, flatten, pocket_floors, section_faces
 from .layout import Sheet, layout, place_label
 from .plates import Plate, analyse_solid, auto_name
 from .screws import add_screws
@@ -21,7 +22,7 @@ MACHINE_KEYS = {"cnc_above", "materials", "laser", "cnc"}
 FLATTEN_KEYS = {"kerf", "kerf_in", "kerf_table"}                 # per machine
 RELIEF_KEYS = {"relief", "relief_corners", "tool_diameter"}      # CNC: change the 3D parts
 OUTPUT_KEYS = {"draw_sheet_outline", "output_format", "sheet_info", "cut_color", "engrave_color",
-               "outline_color", "info_color", "inside_color", "inside_layer", "drill_color"}                # per machine
+               "outline_color", "info_color", "inside_color", "inside_layer", "drill_color", "pocket_color"}                # per machine
 
 
 @dataclass
@@ -130,14 +131,29 @@ class Pipeline:
             regions = [j.region for j in res.joints] + [c.region for c in res.corners]
             for p in res.plates:
                 p.shape = p.jointed
+                p.pockets = []
+                floors = pocket_floors(p)
+                notes = []
+                if floors:
+                    ok, notes = P.check_floors(p, floors, section_faces(p), regions)
+                    if ok and s.process_for(p.thickness) != "cnc":
+                        notes.append(f"{len(ok)} pocket{'s' if len(ok) != 1 else ''} left out: the laser "
+                                     "only cuts through. Cut this material on the CNC to get them.")
+                        ok = []
+                    p.pockets = ok
+                res.relief_notes += [f"{p.name}: {n}" for n in notes]
                 if s.process_for(p.thickness) != "cnc" or s.cnc.relief == "none":
                     continue
                 if progress:
                     progress(f"Corner reliefs: {p.name}", 0.8)
                 try:
                     p.shape, notes = R.add_reliefs(p, regions, s.cnc.tool_diameter, s.cnc.relief,
-                                                   s.cnc.relief_corners, tol=0.3 + s.clearance)
+                                                   s.cnc.relief_corners, tol=0.3 + s.clearance,
+                                                   pockets=p.pockets)
+                    if p.pockets:
+                        p.pockets = P.match(pocket_floors(p), p.pockets)
                 except Exception as e:  # keep the part without reliefs
+                    p.shape = p.jointed
                     notes = [f"corner reliefs failed ({e})"]
                 res.relief_notes += [f"{p.name}: {n}" for n in notes]
             self._relief_key = rk
@@ -153,7 +169,7 @@ class Pipeline:
                 progress("Flattening parts", 0.85)
             res.parts = []
             for p in res.plates:
-                part = flatten(p, s.kerf_for(p.thickness))
+                part = flatten(p, s.kerf_for(p.thickness), p.pockets)
                 if s.process_for(p.thickness) == "cnc" and s.cnc.tool_diameter > 0:
                     self._check_reach(p, part, s.cnc.tool_diameter)
                 res.parts.append(part)
@@ -212,10 +228,22 @@ class Pipeline:
             part.warnings.append(f"couldn't check whether the {tool:g} mm tool reaches everywhere ({e})")
             return
         part.uncut = R.loops_of(bad)
-        for f in bad[:5]:
-            part.warnings.append(R.describe_unreachable(f, plate, self.result.joints, self.result.plates, tool))
+        msgs = [R.describe_unreachable(f, plate, self.result.joints, self.result.plates, tool) for f in bad[:5]]
         if len(bad) > 5:
-            part.warnings.append(f"... and {len(bad) - 5} more areas the tool can't reach")
+            msgs.append(f"... and {len(bad) - 5} more areas the tool can't reach")
+        pmsgs = []
+        for fl in plate.pockets:
+            try:
+                pb = R.unreachable_in(fl.face, tool)
+            except Exception as e:
+                pmsgs.append(f"couldn't check whether the {tool:g} mm tool reaches all of a pocket ({e})")
+                continue
+            part.uncut += R.loops_of(pb)
+            pmsgs += [R.describe_unreachable_pocket(f, fl, tool) for f in pb]
+        part.warnings += msgs + pmsgs[:5]
+        if part.flipped:
+            from .flatten import mirror_loop
+            part.uncut = [mirror_loop(lp, True) for lp in part.uncut]
 
     def all_warnings(self) -> list[str]:
         r = self.result

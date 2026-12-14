@@ -80,3 +80,31 @@ def ray_hits(mesh: Mesh, origin, direction):
     if not hit.any():
         return None
     return float(t[hit].min())
+
+
+def cylinders(centres, axis, r: float, z0: float, z1: float, seg: int = 20) -> Mesh:
+    """Mesh of upright cylinders (screw holes in the 3D preview): ``centres``
+    on the axis at z = 0, the cylinders running from z0 to z1 along ``axis``."""
+    axis = np.asarray(axis, float)
+    axis = axis / np.linalg.norm(axis)
+    ref = np.array([1.0, 0, 0]) if abs(axis[0]) < 0.9 else np.array([0, 1.0, 0])
+    u = np.cross(axis, ref)
+    u /= np.linalg.norm(u)
+    v = np.cross(axis, u)
+    ang = np.linspace(0, 2 * np.pi, seg, endpoint=False)
+    ring = np.cos(ang)[:, None] * u + np.sin(ang)[:, None] * v          # (seg, 3)
+    tris, nrms, lines = [], [], []
+    for c in centres:
+        c = np.asarray(c, float)
+        b, t = c + axis * z0, c + axis * z1
+        pb, pt = b + r * ring, t + r * ring
+        for k in range(seg):
+            k2 = (k + 1) % seg
+            n = ring[k] + ring[k2]
+            n /= np.linalg.norm(n)
+            tris += [(pb[k], pb[k2], pt[k2]), (pb[k], pt[k2], pt[k]), (t, pt[k], pt[k2]), (b, pb[k2], pb[k])]
+            nrms += [n, n, axis, -axis]
+            lines += [(pt[k], pt[k2]), (pb[k], pb[k2])]
+    if not tris:
+        return Mesh(np.zeros((0, 3, 3), np.float32), np.zeros((0, 3), np.float32), np.zeros((0, 2, 3), np.float32))
+    return Mesh(np.asarray(tris, np.float32), np.asarray(nrms, np.float32), np.asarray(lines, np.float32))

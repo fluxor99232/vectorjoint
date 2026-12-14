@@ -152,6 +152,9 @@ def _colors(m):
         cuts.append((f"{m}.inside_color", "Inside cuts", ColorButton,
                      "Layer CUT_INSIDE: holes and slots, which CAM software cuts on the inside of the line."))
         cuts.append((f"{m}.drill_color", "Screw holes", ColorButton, "Layer DRILL: screw holes."))
+        cuts.append((f"{m}.pocket_color", "Pockets", ColorButton,
+                     "Layers POCKET_A_<depth>mm and POCKET_B_<depth>mm: pockets milled to that depth "
+                     "from side A (facing up) or B (facing down)."))
     return ("Colours", cuts + [
         (f"{m}.engrave_color", "Part names", ColorButton, "Layer ENGRAVE."),
         (f"{m}.outline_color", "Sheet outline", ColorButton, "Layer SHEET."),

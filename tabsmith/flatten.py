@@ -17,7 +17,7 @@ from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
 from OCP.BRepTools import BRepTools_WireExplorer
 from OCP.GeomAbs import GeomAbs_Arc, GeomAbs_Circle, GeomAbs_Line
 from OCP.TopAbs import TopAbs_REVERSED
-from OCP.gp import gp_Pln
+from OCP.gp import gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 
 from .occ import (
     _static,
@@ -27,8 +27,12 @@ from .occ import (
     explore,
     faces,
     frame_trsf,
+    fuse_many,
+    plane_of,
     pnt,
+    to_face,
     transform,
+    unify,
     vdir,
 )
 from OCP.TopAbs import TopAbs_WIRE
@@ -51,6 +55,8 @@ class Part2D:
     warnings: list = field(default_factory=list)
     copy: int = 1
     uncut: list = field(default_factory=list)          # CNC: loops of areas the tool can't reach
+    pockets: list = field(default_factory=list)        # CNC: pockets.Pocket list
+    flipped: bool = False      # laid out bottom face up (its pockets are all on the bottom)
 
     def loops(self):
         yield self.outer
@@ -223,26 +229,56 @@ def _orient(loop: Loop, ccw: bool) -> Loop:
     return rev
 
 
+@dataclass
+class Floor:
+    """A pocket floor: a planar face inside the plate, parallel to its faces."""
+    side: str            # "top" (open towards +normal) or "bottom"
+    depth: float         # from that side's surface
+    face: object         # the floor, moved to z = 0 of the plate frame
+
+
 def section_faces(plate: Plate, shape=None):
-    """Faces of the plate's cross section at mid thickness, in the XY plane."""
+    """Faces of the plate's through-cut profile, in the XY plane of the plate
+    frame (z = mid thickness). Pockets don't count: where any material is left
+    over the full thickness the part is solid (see ``pocket_floors``)."""
+    return list(_analyse(plate, shape)[0])
+
+
+def pocket_floors(plate: Plate, shape=None) -> list[Floor]:
+    """Pocket floors of the plate (planar faces strictly between its faces)."""
+    return list(_analyse(plate, shape)[1])
+
+
+def _analyse(plate: Plate, shape):
     shape = plate.shape if shape is None else shape
     cache = getattr(plate, "sections", None)
     if cache is not None and id(shape) in cache and cache[id(shape)][0] is shape:
-        return list(cache[id(shape)][1])
-    fs = _section_faces(plate, shape)
-    remember_section(plate, shape, fs)
-    return fs
+        return cache[id(shape)][1:]
+    fs, floors = _section_faces(plate, shape)
+    remember_section(plate, shape, fs, floors)
+    return fs, floors
 
 
-def remember_section(plate: Plate, shape, fs):
+def remember_section(plate: Plate, shape, fs, floors=()):
     """Cache the section of ``shape`` (the cache keeps the shape alive, so its id
     stays unique; only the last few shapes are kept)."""
     cache = getattr(plate, "sections", None)
     if cache is None:
         return
-    cache[id(shape)] = (shape, list(fs))
+    cache[id(shape)] = (shape, list(fs), list(floors))
     while len(cache) > 3:
         del cache[next(iter(cache))]
+
+
+def _plane_section(local, z):
+    pln = gp_Pln(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1))
+    big = BRepBuilderAPI_MakeFace(pln, -1e5, 1e5, -1e5, 1e5).Face()
+    fs = [f for f in faces(common(local, big)) if area(f) > 1e-4]
+    if abs(z) > 0 and fs:
+        down = gp_Trsf()
+        down.SetTranslation(gp_Vec(0, 0, -z))
+        fs = [to_face(transform(f, down)) for f in fs]
+    return fs
 
 
 def _section_faces(plate: Plate, shape):
@@ -251,11 +287,28 @@ def _section_faces(plate: Plate, shape):
     ydir = np.cross(n, plate.xdir)
     trsf = frame_trsf(origin, plate.xdir, ydir, n)
     local = transform(shape, trsf)
-    pln = gp_Pln()  # z = 0
-    big = BRepBuilderAPI_MakeFace(pln, -1e5, 1e5, -1e5, 1e5).Face()
-    sec = common(local, big)
-    fs = [f for f in faces(sec) if area(f) > 1e-4]
-    return fs
+    half = plate.thickness / 2
+    eps = min(0.02, plate.thickness / 20)
+    floors = []
+    for f in faces(local):
+        pl = plane_of(f)
+        if pl is None or abs(pl[1][2]) < 1 - 1e-6:
+            continue
+        z = float(pl[0][2])
+        if -half + eps < z < half - eps and area(f) > 1e-4:
+            top = pl[1][2] > 0
+            down = gp_Trsf()
+            down.SetTranslation(gp_Vec(0, 0, -z))
+            floors.append(Floor("top" if top else "bottom", half - z if top else z + half,
+                                to_face(transform(f, down))))
+    if not floors:
+        return _plane_section(local, 0.0), []
+    # pockets: the through profile is wherever there's material near either face
+    near = _plane_section(local, half - eps) + _plane_section(local, -half + eps)
+    if not near:
+        return [], floors
+    fs = [f for f in faces(unify(fuse_many(near))) if area(f) > 1e-4]
+    return fs, floors
 
 
 def offset_face(face, dist):
@@ -277,7 +330,11 @@ def offset_face(face, dist):
     return out
 
 
-def flatten(plate: Plate, kerf: float = 0.0) -> Part2D:
+def mirror_loop(lp: Loop, ccw: bool) -> Loop:
+    return _orient(transform_loop(lp, 0, 0, 0, mirror=True), ccw)
+
+
+def flatten(plate: Plate, kerf: float = 0.0, floors=None) -> Part2D:
     part = Part2D(plate.name, plate.index, plate.thickness, outer=[])
     fs = section_faces(plate)
     if not fs:
@@ -309,6 +366,15 @@ def flatten(plate: Plate, kerf: float = 0.0) -> Part2D:
     part.outer = outers[0]
     part.extra_outers = outers[1:]
     part.holes = holes
+    if floors:
+        from .pockets import pockets_2d
+        part.pockets, part.flipped = pockets_2d(floors)
+        if part.flipped:
+            part.outer = mirror_loop(part.outer, True)
+            part.extra_outers = [mirror_loop(lp, True) for lp in part.extra_outers]
+            part.holes = [mirror_loop(lp, False) for lp in part.holes]
+            for pk in part.pockets:
+                pk.loops = [mirror_loop(lp, k == 0) for k, lp in enumerate(pk.loops)]
     if part.extra_outers:
         part.warnings.append(f"part is in {len(outers)} separate pieces")
     return part

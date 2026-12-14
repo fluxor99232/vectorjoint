@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .flatten import Part2D, loop_polyline, loops_bounds, transform_loop
+from .pockets import Pocket
 
 
 @dataclass
@@ -21,6 +22,8 @@ class Placed:
     outer_count: int     # how many of loops are outer boundaries
     uncut: list = field(default_factory=list)   # CNC: areas the tool can't reach (preview only)
     screws: list = field(default_factory=list)  # CNC: screw hole centres (layer DRILL)
+    pockets: list = field(default_factory=list) # CNC: pockets.Pocket list, in sheet coordinates
+    xform: tuple = (0.0, 0.0, 0.0)              # part coords -> sheet: rotate by angle, then move (dx, dy)
     label_pos: tuple = (0.0, 0.0)
     label_size: float = 0.0
     label_angle: float = 0.0
@@ -77,6 +80,28 @@ def best_angle(part: Part2D) -> float:
     return best[1]
 
 
+def compose(t1, t2):
+    """Transform t1 then t2; each is (angle, dx, dy): p -> R(angle) p + (dx, dy)."""
+    a1, x1, y1 = t1
+    a2, x2, y2 = t2
+    c, s = math.cos(a2), math.sin(a2)
+    return (a1 + a2, c * x1 - s * y1 + x2, s * x1 + c * y1 + y2)
+
+
+def apply(t, x, y):
+    a, dx, dy = t
+    c, s = math.cos(a), math.sin(a)
+    return c * x - s * y + dx, s * x + c * y + dy
+
+
+def unapply(t, x, y):
+    """Sheet point -> part point."""
+    a, dx, dy = t
+    c, s = math.cos(-a), math.sin(-a)
+    x, y = x - dx, y - dy
+    return c * x - s * y, s * x + c * y
+
+
 def normalise(part: Part2D, with_uncut=False):
     """Rotate to the best angle and move to the origin; returns (loops, n_outer, w, h).
     With ``with_uncut``, the part's unreachable areas (moved the same way) come last."""
@@ -86,6 +111,7 @@ def normalise(part: Part2D, with_uncut=False):
     loops = [transform_loop(lp, a, 0, 0) for lp in outers + part.holes + uncut]
     x0, y0, x1, y1 = loops_bounds(loops[:len(outers)])
     loops = [transform_loop(lp, 0, -x0, -y0) for lp in loops]
+    part._xform = (a, -x0, -y0)
     if with_uncut:
         n = len(loops) - len(uncut)
         return loops[:n], len(outers), x1 - x0, y1 - y0, loops[n:]
@@ -174,7 +200,8 @@ def layout(parts: list[Part2D], settings) -> tuple[list[Sheet], list[str]]:
                 sh = Sheet(len(sheets), thick, w + 2 * mg, h + 2 * mg)
                 sheets.append(sh)
                 sh.parts.append(Placed(p, sh.index, mg, mg, w, h, loops, n_outer,
-                                       [transform_loop(lp, 0, mg, mg) for lp in unc]))
+                                       [transform_loop(lp, 0, mg, mg) for lp in unc],
+                                       xform=compose(p._xform, (0, mg, mg))))
                 continue
             placed = None
             for sh, pk in packers:
@@ -190,16 +217,19 @@ def layout(parts: list[Part2D], settings) -> tuple[list[Sheet], list[str]]:
                 r = pk.insert(w + sp, h + sp, settings.allow_rotation)
                 placed = (sh, r)
             sh, (x, y, rot) = placed
+            xf = p._xform
             if rot:
                 lps = [transform_loop(lp, math.pi / 2, h, 0) for lp in loops]
                 unc = [transform_loop(lp, math.pi / 2, h, 0) for lp in unc]
+                xf = compose(xf, (math.pi / 2, h, 0))
                 pw, ph = h, w
             else:
                 lps, pw, ph = loops, w, h
             px, py = x + mg, y + mg
             lps = [transform_loop(lp, 0, px, py) for lp in lps]
             unc = [transform_loop(lp, 0, px, py) for lp in unc]
-            sh.parts.append(Placed(p, sh.index, px, py, pw, ph, lps, n_outer, unc))
+            sh.parts.append(Placed(p, sh.index, px, py, pw, ph, lps, n_outer, unc,
+                                   xform=compose(xf, (0, px, py))))
         if unlimited:
             for sh, _ in packers:
                 top = max((pl.y + pl.h for pl in sh.parts), default=0)
@@ -212,6 +242,9 @@ def layout(parts: list[Part2D], settings) -> tuple[list[Sheet], list[str]]:
             dy = ny - pl.y
             pl.loops = [transform_loop(lp, 0, 0, dy) for lp in pl.loops]
             pl.uncut = [transform_loop(lp, 0, 0, dy) for lp in pl.uncut]
+            pl.xform = compose(pl.xform, (0, 0, dy))
+            pl.pockets = [Pocket(pk.side, pk.depth, [transform_loop(lp, *pl.xform) for lp in pk.loops])
+                          for pk in getattr(pl.part, "pockets", [])]
             pl.y = ny
     # make sheet indices sequential per output
     for i, sh in enumerate(sheets):

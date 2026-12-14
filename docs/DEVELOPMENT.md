@@ -153,7 +153,8 @@ depends on:
 | `text.py` | Label text as polylines from Qt font outlines (Helvetica). Creates an offscreen `QGuiApplication` when needed. |
 | `export.py` | SVG and DXF writers, file names, sheet captions (§8). |
 | `relief.py` | CNC corner reliefs (dogbone / T-bone) and the check for areas the tool can't reach (§8a). |
-| `screws.py` | CNC screw holes that hold parts to the spoilboard (§8b). |
+| `screws.py` | CNC screw holes that hold parts to the spoilboard (§8b); their 3D positions (`screws_3d`). |
+| `pockets.py` | CNC pockets: which are supported, matching after reliefs, 2D pockets and sides (§8c). |
 | `settings.py` | `Settings` dataclass: shared joint settings, `laser: LaserSettings` and `cnc: CncSettings` (both `MachineSettings`), `materials` (thickness → machine), per-joint/per-part overrides, sidecar JSON. |
 | `project.py` | `.tabsmith` project files: linked STEP path (relative, with an absolute fallback), `Settings`, output base. |
 | `cli.py` | Command line, including `--watch`. |
@@ -355,6 +356,7 @@ handed to exactly one owner. The invariants in §2 follow from that.
 | `tray` | dividers: halving + tabs + fingers together |
 | `mixed_box` | 6 mm + 3 mm plates (separate sheets) |
 | `recessed_shelf` | partial overlap, hole on a joint |
+| `pocket_box` | 18 mm box with pockets: grip recess deeper than half the thickness, square pocket, both sides of a plate, one open to an edge |
 | `shapr_*` | geometry of the user's real Shapr3D exports (box corners, dividers; overlap / no-overlap; flush / raised bottom) |
 
 `EXPECTED` pins the plate count, joint count and joint kinds for each model.
@@ -478,14 +480,54 @@ Don't commit user exports.
   CNC sheets with `screws` on.
 * Tests: `tests/test_screws.py`.
 
+## 8c. Pockets (`flatten.py`, `pockets.py`)
+
+* **Recognition.** In the plate frame (z = 0 at mid thickness) every planar face
+  with normal ±z strictly between the faces is a pocket floor
+  (`flatten.Floor`: side `top`/`bottom` by the floor's normal, depth from that
+  face, face moved to z = 0). Cached with the section per shape.
+* **Through profile.** With floors present, `section_faces` is the union of the
+  sections just inside both faces (`eps = min(0.02, t/20)`), so a pocket never
+  shows up as a hole however deep it is. Without floors it's the mid section
+  as before. `analyse_solid` no longer warns "not a simple plate" when the
+  difference is explained by floors.
+* **Supported** (`check_floors`, in the relief stage, on the jointed shape):
+  the floor's loops keep `EDGE_TOL` from the through profile, and the floor
+  doesn't touch a joint or corner region. Others are dropped with a note:
+  the through profile already treats them as solid. Laser plates drop all.
+  Result: `Plate.pockets`.
+* **Reliefs.** `add_reliefs(pockets=...)` plans reliefs on each floor's loops,
+  reversed (the pocket is the air), in every mode of `relief_corners`, and
+  cuts them as cylinders from the floor to 1 mm past the open face
+  (`_cut_3d` takes `(x, y, z0, z1)`). Pocketed plates aren't prisms, so they
+  take the 3D path. Afterwards `pockets.match` finds the (now larger) floors
+  again on the relieved shape.
+* **Reach.** `relief.unreachable_in(floor)` runs the closing on a rectangle
+  minus the floor; results go to `Part2D.uncut`.
+* **2D and sides.** `flatten(plate, kerf, floors)` builds `Part2D.pockets`
+  (`pockets.Pocket`: side A/B, depth, loops) with `pockets_2d`: pockets only on
+  the bottom face → the part is mirrored (`Part2D.flipped`) and they become A.
+  `_check_reach` mirrors `uncut` the same way.
+* **Layout** stores the part→sheet transform in `Placed.xform` (`layout.compose`,
+  `apply`, `unapply`) and moves pockets with it. Screw holes keep clear of
+  pockets (`keep_out`). `screws.screws_3d` maps screw holes back through
+  `xform`, the flip and the plate frame for the 3D view
+  (`Viewer3D.set_markers`, cylinders from `mesh.cylinders`).
+* **Export:** layers `POCKET_{A|B}_{depth}mm`, `pocket_color`; SVG groups with the
+  same ids.
+* **Tests:** `tests/test_pockets.py`; `pocket_box` is also in
+  `test_joints_are_valid` (which now checks `Plate.jointed`: reliefs only remove
+  material, and `volume(shape) <= volume(jointed)` is checked too).
+
 ## 11. Ideas and open items
 
 Ordered by likely value to the user:
 
 1. **More CNC.** Done: dogbone / T-bone reliefs (§8a), separate inside/outside
-   cut layers, screw holes to hold parts down. Next: joints that use pockets
-   instead of cutting through, rounded tab corners (fillets on the tab
-   instead of reliefs in the slot).
+   cut layers, screw holes to hold parts down, pockets clear of edges and
+   joints (§8c). Next: pockets at edges (rabbets) and joints that use pockets
+   (dados, blind slots), rounded tab corners (fillets on the tab instead of
+   reliefs in the slot).
 2. **Real-world fit tuning.** After the first cuts:
    * check `clearance` and kerf against real parts
    * consider a test-fit generator: a small coupon with several clearances

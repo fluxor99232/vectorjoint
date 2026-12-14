@@ -23,7 +23,7 @@ from .text import text_polylines
 
 DEFAULT_COLORS = {"cut_color": "#ff0000", "engrave_color": "#0000ff",
                   "outline_color": "#a0a0a0", "info_color": "#00a000", "inside_color": "#ff8000",
-                  "drill_color": "#ff00ff"}
+                  "drill_color": "#ff00ff", "pocket_color": "#00a0c0"}
 
 
 def layer_color(settings, name) -> str:
@@ -68,6 +68,21 @@ def _cut_layers(sh, settings):
         inner += pl.loops[pl.outer_count:]
     return [("CUT_OUTSIDE", _color(settings, "cut_color"), outer),
             ("CUT_INSIDE", _color(settings, "inside_color"), inner)]
+
+
+def pocket_layer(side: str, depth: float) -> str:
+    return f"POCKET_{side}_{_num(depth)}mm"
+
+
+def _pocket_layers(sh):
+    """[(layer name, loops)] for the sheet's pockets, by side and depth."""
+    if getattr(sh, "process", "laser") != "cnc":
+        return []
+    groups: dict = {}
+    for pl in sh.parts:
+        for pk in getattr(pl, "pockets", []):
+            groups.setdefault((pk.side, pk.depth), []).extend(pk.loops)
+    return [(pocket_layer(side, depth), loops) for (side, depth), loops in sorted(groups.items())]
 
 
 def _drill(sh, settings):
@@ -170,6 +185,15 @@ def write_dxf(sheets: list[Sheet], path: str, settings, gap: float = 20.0, infos
                     continue
                 msp.add_lwpolyline([(x + ox, y, 0, 0, b) for x, y, b in lp], format="xyseb", close=True,
                                    dxfattribs=layer(name, col))
+        for name, loops in _pocket_layers(sh):
+            col = _color(settings, "pocket_color")
+            for lp in loops:
+                c = _is_circle(lp)
+                if c:
+                    msp.add_circle((c[0] + ox, c[1]), c[2], dxfattribs=layer(name, col))
+                    continue
+                msp.add_lwpolyline([(x + ox, y, 0, 0, b) for x, y, b in lp], format="xyseb", close=True,
+                                   dxfattribs=layer(name, col))
         drill = _drill(sh, settings)
         if drill:
             r, centres = drill
@@ -254,6 +278,10 @@ def sheet_svg(sheets: list[Sheet], settings, gap: float = 20.0, infos=None) -> s
             if not loops:
                 continue
             out.append(f'<g id="{name}" fill="none" stroke="{col}" stroke-width="0.1">')
+            out.extend(f'<path d="{_svg_loop(lp, H, ox)}"/>' for lp in loops)
+            out.append("</g>")
+        for name, loops in _pocket_layers(sh):
+            out.append(f'<g id="{name}" fill="none" stroke="{_color(settings, "pocket_color")}" stroke-width="0.1">')
             out.extend(f'<path d="{_svg_loop(lp, H, ox)}"/>' for lp in loops)
             out.append("</g>")
         drill = _drill(sh, settings)

@@ -86,10 +86,12 @@ def _grid_inside_and_clear(xs, ys, a, b, clear):
     return inside, ~near
 
 
-def place_screws(loops, diameter: float, margin: float, reach_max: float):
+def place_screws(loops, diameter: float, margin: float, reach_max: float, keep_out=()):
     """Screw hole centres for one part (its loops in any coordinates).
 
-    Returns (centres, note): note is "" or the reason there are fewer than 2."""
+    ``keep_out``: loop lists (one per pocket) the holes must stay out of, by
+    the same margin. Returns (centres, note): note is "" or the reason there
+    are fewer than 2."""
     r = diameter / 2
     clear = margin + r + 0.05
     a, b = _segments(loops)
@@ -107,8 +109,14 @@ def place_screws(loops, diameter: float, margin: float, reach_max: float):
     p = np.column_stack([gx.ravel(), gy.ravel()])
     inside, far = _grid_inside_and_clear(xs, ys, a, b, clear)
     inside, far = inside.ravel(), far.ravel()
+    ok = inside & far
+    for ko in keep_out:
+        ka, kb = _segments(ko)
+        if len(ka):
+            kin, kfar = _grid_inside_and_clear(xs, ys, ka, kb, clear)
+            ok &= ~kin.ravel() & kfar.ravel()
     material = p[inside]
-    cand = p[inside & far]
+    cand = p[ok]
     need = f"{clear * 2 - 0.1:.0f} mm"
     if not len(cand):
         return [], f"too narrow for screw holes (needs a spot {need} wide)"
@@ -217,10 +225,37 @@ def add_screws(sheets, settings) -> list[str]:
         if sh.process != "cnc":
             continue
         for pl in sh.parts:
-            pl.screws, note = place_screws(pl.loops, cnc.screw_diameter, cnc.screw_margin, cnc.screw_reach)
+            pl.screws, note = place_screws(pl.loops, cnc.screw_diameter, cnc.screw_margin, cnc.screw_reach,
+                                           keep_out=[pk.loops for pk in getattr(pl, "pockets", [])])
             name = pl.part.name
             if note and name not in seen:
                 seen.add(name)
                 warnings.append(f"CNC: {name}: {note}; hold it down another way (tabs, tape)."
                                 if len(pl.screws) < 2 else f"CNC: {name}: {note}")
     return warnings
+
+
+def screws_3d(sheets, plates):
+    """{plate index: [world points]}: each plate's screw holes (from the first
+    copy of its part) at mid thickness, for the 3D preview."""
+    from .layout import unapply
+    out = {}
+    for sh in sheets:
+        for pl in sh.parts:
+            idx = pl.part.plate_index
+            if not pl.screws or idx in out or getattr(pl.part, "copy", 1) != 1:
+                continue
+            p = next((q for q in plates if q.index == idx), None)
+            if p is None:
+                continue
+            n = np.asarray(p.normal, float)
+            xd = np.asarray(p.xdir, float)
+            yd = np.cross(n, xd)
+            pts = []
+            for sx, sy in pl.screws:
+                x, y = unapply(pl.xform, sx, sy)
+                if getattr(pl.part, "flipped", False):
+                    x = -x
+                pts.append(n * p.mid + x * xd + y * yd)
+            out[idx] = pts
+    return out

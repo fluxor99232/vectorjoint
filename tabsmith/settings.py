@@ -90,6 +90,7 @@ class CncSettings(MachineSettings):
     screw_margin: float = 8.0           # mm, from the hole's edge to any cut
     screw_reach: float = 300.0          # mm, no point of a part farther than this from a screw (min. 2 per part)
     drill_color: str = "#ff00ff"        # layer DRILL
+    pocket_color: str = "#00a0c0"       # layers POCKET_A_<depth>mm / POCKET_B_<depth>mm
 
     # CNC sheets are bigger, need room for the tool, and go to CAM software as DXF
     sheet_width: float = 2500.0

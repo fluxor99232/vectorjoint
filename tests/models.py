@@ -120,6 +120,23 @@ def mixed_box(W=200, D=150, H=100):
             ("Right", box(W - 3, 3, 6, W, D - 3, H))]
 
 
+def pocket_box(W=400, D=300, H=250, t=18):
+    """18 mm box with pockets: a round grip pocket (10 deep, deeper than half
+    the thickness) on the outside of the front, a square-cornered pocket on the
+    inside of the back, pockets on both sides of the bottom, and a pocket open
+    to the top edge of the left side (not supported yet: reported)."""
+    def pocket(shape, x0, y0, z0, x1, y1, z1):
+        return BRepAlgoAPI_Cut(shape, box(x0, y0, z0, x1, y1, z1)).Shape()
+
+    front = hole(box(0, 0, t, W, t, H), W / 2, -1, (H + t) / 2, 25, "y", 11)        # 10 deep from y=0
+    back = pocket(box(0, D - t, t, W, D, H), W / 2 - 60, D - t - 1, 100, W / 2 + 60, D - t + 6, 160)
+    bottom = pocket(box(0, 0, 0, W, D, t), 100, 100, t - 8, 180, 180, t + 1)          # top side, 8 deep
+    bottom = hole(bottom, 280, 150, -1, 15, "z", 6)                                  # bottom side, 5 deep
+    left = pocket(box(0, t, t, t, D - t, H), -1, D / 2 - 20, H - 30, 6, D / 2 + 20, H + 1)   # open to the edge
+    return [("Bottom", bottom), ("Front", front), ("Back", back), ("Left", left),
+            ("Right", box(W - t, t, t, W, D - t, H))]
+
+
 def recessed_shelf(t=6):
     """A shelf set back from the front edge, and a hole sitting on its joint."""
     return [("Side L", hole(box(0, 0, 0, t, 200, 300), -1, 100, 150, 8, "x", t + 2)),
@@ -183,6 +200,7 @@ MODELS = {
     "rotated_box": rotated_box,
     "mixed_box": mixed_box,
     "recessed_shelf": recessed_shelf,
+    "pocket_box": pocket_box,
     "shapr_nooverlap": lambda: shapr_corner(False, False),
     "shapr_overlap": lambda: shapr_corner(True, False),
     "shapr_nooverlap_raised": lambda: shapr_corner(False, True),

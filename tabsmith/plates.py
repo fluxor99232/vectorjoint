@@ -33,6 +33,7 @@ class Plate:
     extended: object = None    # solid after butt extension (before joints)
     split_from: int = -1       # set on the halves of a plate that a split joint cut in two
     sections: dict = field(default_factory=dict, repr=False, compare=False)   # section_faces cache
+    pockets: list = field(default_factory=list)   # supported pocket floors (flatten.Floor) of shape
 
     @property
     def bottom(self) -> float:
@@ -96,11 +97,13 @@ def analyse_solid(index: int, name: str, solid, tol: float = 0.05):
         a_bot = sum(p[2][3] for p in bot_faces if abs(p[1] - bot_off) < tol)
         score = min(a_top, a_bot)
         if best is None or score > best[0]:
-            best = (score, cn, top_off, bot_off, top_faces)
+            best = (score, cn, top_off, bot_off, top_faces, plus)
     if best is None:
         return None, "no pair of parallel faces"
 
-    score, n, top_off, bot_off, top_faces = best
+    score, n, top_off, bot_off, top_faces, plus = best
+    # faces parallel to the plate faces but strictly between them: pocket floors
+    has_floors = any(bot_off + tol < p[1] < top_off - tol for p in plus)
     t = top_off - bot_off
     if t <= 1e-6:
         return None, "zero thickness"
@@ -112,8 +115,8 @@ def analyse_solid(index: int, name: str, solid, tol: float = 0.05):
     if diag < 2.5 * t:
         return None, f"too chunky to be a sheet part ({t:.2f} mm thick, {diag:.1f} mm across)"
     # prismatic check: volume should be area * thickness
-    if score > 0 and abs(v - score * t) > 0.03 * v + 1e-3:
-        warnings.append("not a simple through-cut plate (pockets, chamfers or bevels?) - "
+    if score > 0 and abs(v - score * t) > 0.03 * v + 1e-3 and not has_floors:
+        warnings.append("not a simple through-cut plate (chamfers or bevels?) - "
                         "the outline at mid-thickness is used")
 
     # preferred X axis: the longest straight edge on the top face

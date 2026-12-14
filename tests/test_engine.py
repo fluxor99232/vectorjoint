@@ -50,6 +50,7 @@ EXPECTED = {
     "shapr_dividers_raised": (7, 16, {"fingers": 2, "tabs": 8, "halving": 2, "split": 4}),
     "shapr_dividers_nooverlap": (6, 9, {"fingers": 3, "tabs": 5, "split": 1}),
     "shapr_dividers_nooverlap_raised": (9, 12, {"fingers": 1, "tabs": 6, "split": 5}),
+    "pocket_box": (5, 8, {"fingers": 8}),
 }
 
 
@@ -64,20 +65,22 @@ def test_joints_are_valid(step_files, name):
         got[j.kind] = got.get(j.kind, 0) + 1
     assert got == kinds
 
-    # no interference between finished parts
+    # no interference between finished parts (the joint engine's result: CNC
+    # corner reliefs only take material away)
     for i, a in enumerate(res.plates):
         for b in res.plates[i + 1:]:
-            v = volume(common(a.shape, b.shape))
+            v = volume(common(a.jointed, b.jointed))
             assert v < 1e-2, f"{a.name} and {b.name} overlap by {v:.3f} mm^3"
 
     # nothing lost, nothing added
     union = volume(fuse_many([p.extended for p in res.plates]))
-    total = sum(volume(p.shape) for p in res.plates)
+    total = sum(volume(p.jointed) for p in res.plates)
     assert abs(total - union) < 1e-3 * union
 
     # single pieces, nothing left over
     for p in res.plates:
         assert len([x for x in solids(p.shape) if volume(x) > 1e-3]) == 1, p.name
+        assert volume(p.shape) <= volume(p.jointed) + 1e-3, p.name
     for part in res.parts:
         assert part.outer and not part.extra_outers, part.name
     assert not [w for w in pl.all_warnings() if "loose" in w or "split" in w]

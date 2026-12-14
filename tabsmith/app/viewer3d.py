@@ -96,6 +96,8 @@ class Viewer3D(QOpenGLWidget):
         super().__init__(parent)
         self.items: list[_Item] = []
         self.highlight: list[tuple[Mesh, tuple]] = []   # (mesh, (a, b)) joint regions
+        self.markers: list[tuple[int, Mesh, str]] = []  # (plate index, mesh, colour): screw holes
+        self._mk_ranges = []
         self._hl_ranges = []
         self.selected = -1
         self.explode = 0.0
@@ -124,6 +126,11 @@ class Viewer3D(QOpenGLWidget):
             self.radius = max(1.0, float(np.linalg.norm(hi - lo)) / 2)
         if first or not keep_view:
             self.fit()
+        self._dirty = True
+        self.update()
+
+    def set_markers(self, markers: list[tuple[int, Mesh, str]]):
+        self.markers = markers
         self._dirty = True
         self.update()
 
@@ -225,6 +232,13 @@ class Viewer3D(QOpenGLWidget):
                 tri_chunks.append(np.concatenate([mesh.tris, nrm], axis=2).reshape(-1, 6))
             self._hl_ranges.append((t0, len(mesh.tris) * 3, pair))
             t0 += len(mesh.tris) * 3
+        self._mk_ranges = []
+        for idx, mesh, color in self.markers:
+            if len(mesh.tris):
+                nrm = np.repeat(mesh.normals[:, None, :], 3, axis=1)
+                tri_chunks.append(np.concatenate([mesh.tris, nrm], axis=2).reshape(-1, 6))
+            self._mk_ranges.append((t0, len(mesh.tris) * 3, idx, QColor(color)))
+            t0 += len(mesh.tris) * 3
         tri = np.concatenate(tri_chunks).astype(np.float32) if tri_chunks else np.zeros((0, 6), np.float32)
         lines = np.concatenate(line_chunks).astype(np.float32) if line_chunks else np.zeros((0, 3), np.float32)
 
@@ -305,6 +319,13 @@ class Viewer3D(QOpenGLWidget):
             if count:
                 f.glDrawArrays(GL_TRIANGLES, start, count)
         f.glDisable(GL_POLYGON_OFFSET_FILL)
+
+        # screw holes
+        for start, count, idx, c in self._mk_ranges:
+            if count:
+                self.mesh_prog.setUniformValue("color", QVector4D(c.redF(), c.greenF(), c.blueF(), 1))
+                self.mesh_prog.setUniformValue("offset", QVector3D(*self.offset_of(idx)))
+                f.glDrawArrays(GL_TRIANGLES, start, count)
 
         # joint highlight: translucent, always on top
         if self._hl_ranges:

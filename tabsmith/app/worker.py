@@ -35,6 +35,20 @@ class Worker(QObject):
         except Exception as e:
             self.failed.emit(f"Could not read {path}:\n{e}")
 
+    def _screw_meshes(self, res, s):
+        """[(plate index, Mesh, colour)]: the screw holes for the 3D preview."""
+        if not s.cnc.screws:
+            return []
+        from ..mesh import cylinders
+        from ..screws import screws_3d
+        pos = {p.index: i for i, p in enumerate(res.plates)}       # the viewer's item order
+        out = []
+        for idx, pts in screws_3d(res.sheets, res.plates).items():
+            p = res.plates[pos[idx]]
+            h = p.thickness / 2 + 0.3            # stick out a little, so they show on both faces
+            out.append((pos[idx], cylinders(pts, p.normal, s.cnc.screw_diameter / 2, -h, h), s.cnc.drill_color))
+        return out
+
     @Slot(object)
     def run(self, settings_dict):
         try:
@@ -74,6 +88,7 @@ class Worker(QObject):
                             "name_a": res.plates[j.a].name, "name_b": res.plates[j.b].name}
                            for j in res.joints],
                 "meshes": self._meshes,
+                "screws": self._screw_meshes(res, s),
                 "joint_meshes": self._joint_meshes,
                 "sheets": res.sheets,
                 "sheet_info": [{"index": sh.index, "process": sh.process, "thickness": sh.thickness,

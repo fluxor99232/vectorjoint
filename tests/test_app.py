@@ -263,6 +263,7 @@ def test_screw_hole_settings(window):
     assert not w.panel.widgets["cnc.inside_color"].isEnabled()
     w.panel.apply(w.settings)
     assert w.settings.cnc.screws and w.settings.cnc.screw_diameter == 5 and not w.settings.cnc.inside_layer
+    assert w.panel.widgets["cnc.pocket_color"].value() == "#00a0c0"
 
 
 def test_toolbar_cannot_be_hidden(window):

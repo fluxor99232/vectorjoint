@@ -690,6 +690,7 @@ class MainWindow(QMainWindow):
         if self.center.currentWidget() is self.welcome:
             self.center.setCurrentIndex(0)
         self.viewer.set_parts(payload["meshes"])
+        self.viewer.set_markers(payload.get("screws", []))
         self.sheets.set_sheets(payload["sheets"], self.settings)
         self._fill_materials()
         self._fill_parts()

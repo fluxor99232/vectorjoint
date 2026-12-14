@@ -201,7 +201,28 @@ outline is cut, so no holding tabs to clean up. Tabsmith places them per part:
   the Issues tab; hold those down another way.
 
 The Sheets preview shows the holes, like every layer, in the colour set for it.
-Areas the tool can't reach are hatched.
+Areas the tool can't reach are hatched. The 3D view shows the screw holes too.
+
+**Pockets (CNC).** Pockets in the model (areas milled to a depth, not through,
+e.g. a 50 mm grip recess 10 mm deep in an 18 mm front) are recognised and go
+on their own layers, one per side and depth: `POCKET_A_10mm`,
+`POCKET_B_5mm`, … (one colour for all, set under *Colours*).
+
+* **Side A** faces up on the sheet, **B** faces down. A part with pockets on one
+  side only is laid out with that side up, so all its pockets are on A. A
+  part with pockets on both sides gets A and B; B pockets are drawn as seen
+  from A (mirror them in your CAM software when you turn the sheet over).
+* Inside corners of pockets get the same corner reliefs as joints (whatever
+  *Relief at* says), cut only as deep as the pocket. Areas of a pocket the
+  tool can't reach are hatched and listed in Issues.
+* Screw holes keep *Distance to cuts* from pockets too.
+* For now, only pockets clear of the part's edges and joints are supported.
+  Others (a rabbet along an edge, a dado that another part sits in) are left
+  out, listed in Issues, and the part is cut full thickness there.
+* Laser materials can't be pocketed: their pockets are left out, with a note.
+
+The Sheets preview fills pockets in the pocket colour; B pockets have a dashed
+outline.
 
 ## LightBurn
 
@@ -216,7 +237,8 @@ sheet outline are for reference: set those layers to Output off.
 
 ## Modelling tips
 
-* One body per part, each a flat plate. Holes, cutouts and rounded corners are fine.
+* One body per part, each a flat plate. Holes, cutouts and rounded corners are fine,
+  and so are flat-bottomed pockets for the CNC (see Pockets above).
 * Plates should meet at 90°. Other angles still get joints, but the laser cuts
   square edges, so Tabsmith warns about them.
 * A plate that only partly enters another (a blind dado) can't be laser cut:
