@@ -88,7 +88,7 @@ class CncSettings(MachineSettings):
     screws: bool = False
     screw_diameter: float = 4.0         # mm, drill
     screw_margin: float = 8.0           # mm, from the hole's edge to any cut
-    screw_spacing: float = 300.0        # mm, about this far apart on big parts (min. 2 per part)
+    screw_reach: float = 300.0          # mm, no point of a part farther than this from a screw (min. 2 per part)
     drill_color: str = "#ff00ff"        # layer DRILL
 
     # CNC sheets are bigger, need room for the tool, and go to CAM software as DXF

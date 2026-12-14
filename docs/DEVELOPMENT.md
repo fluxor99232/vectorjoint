@@ -445,7 +445,7 @@ Don't commit user exports.
   rest of a box is where the tool's centre can go; grow that by r; whatever
   air is left (larger than `0.25 r²`) the tool never touches. r is taken 1 %
   small so a slot exactly as wide as the tool passes. Those
-  areas go to `Part2D.uncut` (orange in the Sheets preview) and, up to five
+  areas go to `Part2D.uncut` (hatched in the Sheets preview) and, up to five
   per part, into the Issues tab via `describe_unreachable`, which names the
   joint and the largest tool that would fit.
 * **Tests:** `tests/test_relief.py`, including the 3 mm slot / 6 mm tool case.
@@ -460,12 +460,20 @@ Don't commit user exports.
 * Pure numpy, no OCC: a grid (at most `MAX_GRID_POINTS`, step ≤ a third of
   the clearance) over the part; even-odd inside test and distance to the
   polylined loops. Candidates keep `margin + d/2` (+0.05) from every profile.
-* Two holes to start (the candidates farthest apart), spread with Lloyd's
-  algorithm (each hole to the candidate nearest the centroid of its Voronoi
-  cell of material points). More holes, one at a time at the worst-covered
-  point, while some material point is more than `spacing / √2` farther from
-  every hole than from the nearest candidate (thin areas that can't hold a
-  hole don't force more holes). Holes stay `d + margin` apart.
+* The first two holes are the farthest-apart candidates (exact among the 1500
+  candidates farthest from the centre), then pushed apart on a fine local grid
+  (`_push`) so they sit tight in the corners. This is what the user does by
+  hand: diagonally opposite corners resist the part turning best.
+* More holes, one at a time at the worst-covered point, while some material
+  point is more than `screw_reach` farther from every hole than from the
+  nearest candidate (thin areas that can't hold a hole don't force more
+  holes). Only the extra holes are spread with Lloyd's algorithm (each to the
+  candidate nearest the centroid of its Voronoi cell of material points); the
+  corner pair stays. Holes stay `d + margin` apart.
+* **Preview colours.** The Sheets preview draws every layer in its configured
+  colour (`export.layer_color`): cut / CUT_OUTSIDE, CUT_INSIDE (when
+  `inside_layer`), ENGRAVE, SHEET outline (when on), INFO caption (when on),
+  DRILL. Unreachable areas are hatched so they don't look like a layer.
 * Export: `DRILL` layer, CIRCLE entities (DXF) or `<circle>` (SVG), only on
   CNC sheets with `screws` on.
 * Tests: `tests/test_screws.py`.

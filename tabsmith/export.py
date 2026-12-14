@@ -26,6 +26,11 @@ DEFAULT_COLORS = {"cut_color": "#ff0000", "engrave_color": "#0000ff",
                   "drill_color": "#ff00ff"}
 
 
+def layer_color(settings, name) -> str:
+    """The configured colour of a layer ("cut_color", ...), validated, as #rrggbb."""
+    return _color(settings, name)
+
+
 def _color(settings, name):
     c = getattr(settings, name, None) or DEFAULT_COLORS.get(name) or getattr(settings, "cut_color", "#ff0000")
     c = c.strip()

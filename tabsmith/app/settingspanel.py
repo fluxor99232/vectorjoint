@@ -196,15 +196,16 @@ CNC = [
         ("cnc.screws", "", lambda: QCheckBox("Screw holes to hold parts down"),
          "Drill these first and screw the sheet to the spoilboard through them: every part stays "
          "held down after its outline is cut, without holding tabs. Holes go on their own DRILL layer.\n"
-         "Every part gets at least 2, bigger parts more (see Spacing). Parts too narrow for a hole "
+         "Every part gets 2 at diagonally opposite corners, so it can't turn while it's cut; big parts "
+         "get more (see Max. distance to a screw). Parts too narrow for a hole "
          "are listed in Issues."),
         ("cnc.screw_diameter", "Drill diameter", lambda: _dspin(0.5, 20, 0.5, 2), "Diameter of the screw holes."),
         ("cnc.screw_margin", "Distance to cuts", lambda: _dspin(0, 100, 0.5, 1),
-         "Minimum distance from a hole's edge to any cut: the outline, holes, slots."),
-        ("cnc.screw_spacing", "Spacing", lambda: _dspin(20, 5000, 10, 0),
-         "Roughly the largest distance between screws on big parts. Small parts get 2 holes, "
-         "as far apart as possible; long or large parts get more, so no point of the part is "
-         "farther than half this from a screw."),
+         "Minimum distance from a hole's edge to any cut: the outline, holes, slots. "
+         "Leave room for the screw head or washer."),
+        ("cnc.screw_reach", "Max. distance to a screw", lambda: _dspin(20, 5000, 10, 0),
+         "No point of a part is farther than this from a screw. Parts up to about this size get "
+         "just the 2 corner holes; longer or larger parts get more, spread evenly."),
     ]),
     _layout("cnc", "Stock sheet"),
     _output("cnc"),
@@ -340,7 +341,7 @@ class SettingsPanel(QScrollArea):
             self.widgets[f"{m}.label_height"].setEnabled(self.widgets[f"{m}.labels"].isChecked())
         self.widgets["cnc.inside_color"].setEnabled(self.widgets["cnc.inside_layer"].isChecked())
         screws = self.widgets["cnc.screws"].isChecked()
-        for k in ("screw_diameter", "screw_margin", "screw_spacing", "drill_color"):
+        for k in ("screw_diameter", "screw_margin", "screw_reach", "drill_color"):
             self.widgets[f"cnc.{k}"].setEnabled(screws)
 
     def _emit(self, *_):

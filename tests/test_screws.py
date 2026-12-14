@@ -54,33 +54,41 @@ def test_small_part_gets_two_holes_far_apart():
     assert math.dist(*holes) > 50
 
 
-def test_long_strip_gets_evenly_spaced_holes():
+def _corner_pair(holes, w, h):
+    c = MARGIN + D / 2
+    near = lambda p, q: math.dist(p, q) < 3        # noqa: E731
+    return ((any(near(p, (c, c)) for p in holes) and any(near(p, (w - c, h - c)) for p in holes)) or
+            (any(near(p, (w - c, c)) for p in holes) and any(near(p, (c, h - c)) for p in holes)))
+
+
+def test_rectangles_get_holes_at_diagonally_opposite_corners():
+    for w, h in [(300, 200), (150, 150), (300, 300), (600, 100), (60, 400)]:
+        loops = [rect(w, h)]
+        holes, note = place_screws(loops, D, MARGIN, SPACING)
+        assert len(holes) == 2 and not note, (w, h)
+        _check(loops, holes)
+        assert _corner_pair(holes, w, h), (w, h, holes)
+
+
+def test_long_strip_gets_corner_holes_and_one_between():
     loops = [rect(1000, 100)]
     holes, _ = place_screws(loops, D, MARGIN, SPACING)
     assert len(holes) == 3
     _check(loops, holes)
-    xs = sorted(x for x, _ in holes)
-    gaps = np.diff([0] + xs + [1000])
-    assert max(gaps) - min(gaps[1:-1]) < 60          # roughly even
-    assert all(abs(y - 50) < 5 for _, y in holes)     # on the middle line
+    assert _corner_pair(holes, 1000, 100)
+    assert any(300 < x < 700 for x, _ in holes)
 
 
 def test_big_panel_gets_holes_about_spacing_apart():
     loops = [rect(1200, 600)]
     holes, _ = place_screws(loops, D, MARGIN, SPACING)
-    assert 6 <= len(holes) <= 10
+    assert 4 <= len(holes) <= 10
+    assert _corner_pair(holes, 1200, 600)
     _check(loops, holes)
     # no point of the panel is far from a screw
     pts = np.array([(x, y) for x in np.linspace(0, 1200, 25) for y in np.linspace(0, 600, 13)])
     far = max(min(math.dist(p, h) for h in holes) for p in pts)
-    assert far <= SPACING / math.sqrt(2) + 15
-
-
-def test_symmetric_part_gets_symmetric_holes():
-    holes, _ = place_screws([rect(300, 200)], D, MARGIN, SPACING)
-    assert len(holes) == 2
-    (x1, y1), (x2, y2) = sorted(holes)
-    assert abs(y1 - y2) < 5 and abs((x1 + x2) / 2 - 150) < 5
+    assert far <= SPACING + 15
 
 
 def test_holes_avoid_cutouts_and_go_into_each_arm():

@@ -150,7 +150,7 @@ tune joints in the app and batch-export from a script.
 | Corner reliefs | **Dogbone** (default): a tool-sized circle on each inside corner's bisector. **T-bone**: the circle extends the longer wall, so that wall stays straight. **None**: corners stay rounded by the tool. |
 | Relief at | **Joint corners** (default): only corners of fingers, slots and notches. **All inside corners**: decorative cutouts too. |
 | Screw holes | Off by default. Drill holes in every part, to screw the sheet to the spoilboard before cutting: parts stay held down without tabs. Layer `DRILL` (circles). See below. |
-| Drill diameter / Distance to cuts / Spacing | Hole size (default 4 mm); minimum distance from a hole's edge to any cut (default 8 mm); roughly the largest distance between screws on big parts (default 300 mm). |
+| Drill diameter / Distance to cuts / Max. distance to a screw | Hole size (default 4 mm); minimum distance from a hole's edge to any cut, leaving room for the screw head or washer (default 8 mm); no point of a part farther than this from a screw (default 300 mm). |
 | Format | DXF by default, without engraved names. |
 | Inside cuts on their own layer | On (default): outlines on `CUT_OUTSIDE`, holes and slots on `CUT_INSIDE`, each with its own colour. Off: everything on `CUT`. |
 
@@ -179,7 +179,7 @@ Edge cases:
 
 * A slot or notch narrower than the tool (a 3 mm slot for a 3 mm tab, cut with
   a 6 mm tool) can't be cut at all. It gets no relief; the Sheets preview shows
-  the area the tool can't reach in orange, and the Issues tab says which joint
+  the area the tool can't reach hatched, and the Issues tab says which joint
   it is and the largest tool that would work (or cut that material on the laser).
 * A slot exactly as wide as the tool gets reliefs on both ends.
 * Arcs and round holes tighter than the tool are reported the same way.
@@ -191,14 +191,17 @@ outline is cut, so no holding tabs to clean up. Tabsmith places them per part:
 
 * only where the hole keeps *Distance to cuts* from the outline and from every
   hole and slot;
-* at least two per part, spread evenly over it (symmetric parts get symmetric
-  holes, an L-shape one per arm);
-* more on big parts, until no point of the part is more than about
-  *Spacing* / 1.4 from a screw (a grid of roughly *Spacing*);
+* two per part, as far apart as possible: at diagonally opposite corners of a
+  rectangular part (the ends of an L), where they best stop the part from
+  turning while its outline is cut;
+* more on big parts, spread evenly, until no point of the part is farther than
+  *Max. distance to a screw* from one. Parts up to about that size get just
+  the two corner holes;
 * parts too narrow for even one hole, or with room for only one, are listed in
   the Issues tab; hold those down another way.
 
-The Sheets preview shows the holes in the drill colour.
+The Sheets preview shows the holes, like every layer, in the colour set for it.
+Areas the tool can't reach are hatched.
 
 ## LightBurn
 

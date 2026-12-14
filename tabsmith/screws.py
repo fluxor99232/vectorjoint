@@ -8,16 +8,15 @@ Placement, per placed part:
 1. Candidates: points of a grid over the part that lie in material and at
    least ``margin + d/2`` from every profile (outline, holes, slots), so the
    hole's edge keeps ``margin`` to every cut.
-2. Start with two holes (the candidates farthest apart), then spread them
-   (Lloyd's algorithm): each hole moves to the candidate nearest the centre of
-   its share of the part (the points nearer to it than to any other hole).
-   This gives even, symmetric layouts: a strip gets holes in the middle of
-   its halves, an L-shape one in each arm.
-3. Add a hole where coverage is worst while some point of the part is more
-   than ``spacing / sqrt(2)`` farther from every hole than it has to be (the
-   distance from the middle of a grid cell of that size to its corners;
-   areas too narrow for a hole don't count), and spread again. So big panels
-   get holes about ``spacing`` apart, small parts just two.
+2. The first two holes are the two candidates farthest apart: diagonally
+   opposite corners of a rectangular part, the two ends of an L. That is
+   where they best stop the part from turning while its outline is cut.
+3. Big parts get more: add a hole where coverage is worst while some point of
+   the part is more than ``reach_max`` farther from every hole than it has to
+   be (areas too narrow for a hole don't count). The extra holes are
+   spread evenly (Lloyd's algorithm: each moves to the candidate nearest the
+   centre of its share of the part); the corner pair stays put. So parts up
+   to about ``reach_max`` across get just the two corner holes.
 
 Narrow parts with no candidate get no holes, and a warning; so do parts with
 room for only one.
@@ -87,7 +86,7 @@ def _grid_inside_and_clear(xs, ys, a, b, clear):
     return inside, ~near
 
 
-def place_screws(loops, diameter: float, margin: float, spacing: float):
+def place_screws(loops, diameter: float, margin: float, reach_max: float):
     """Screw hole centres for one part (its loops in any coordinates).
 
     Returns (centres, note): note is "" or the reason there are fewer than 2."""
@@ -121,27 +120,51 @@ def place_screws(loops, diameter: float, margin: float, spacing: float):
     cnd = _thin(cand, 2500)
     reach = _dist_to(mat, cnd)
 
-    def farthest(points, frm):
-        return points[np.argmax(np.hypot(*(points - frm).T))]
-
-    h1 = farthest(cand, cand.mean(axis=0))
-    h2 = farthest(cand, h1)
-    h1 = farthest(cand, h2)
+    h1, h2 = _farthest_pair(cand)
+    # the grid is coarse: push both corner holes as far apart as they can go
+    for _ in range(2):
+        h1 = _push(h1, h2, step, a, b, clear)
+        h2 = _push(h2, h1, step, a, b, clear)
     min_sep = diameter + margin
     if math.dist(h1, h2) < min_sep:
         return [_pt(h1)], f"room for only one screw hole (needs two spots {need} wide)"
-    holes = _refine(np.array([h1, h2]), mat, cnd, min_sep)
+    holes = np.array([h1, h2])
     while len(holes) < MAX_HOLES:
         gap = _dist_to(mat, holes) - reach
         k = int(np.argmax(gap))
-        if gap[k] <= spacing / math.sqrt(2):
+        if gap[k] <= reach_max:
             break
         c = cnd[np.argmin(np.hypot(*(cnd - mat[k]).T))]
         if np.min(np.hypot(*(holes - c).T)) < min_sep:
             break                       # nowhere useful left
-        holes = _refine(np.vstack([holes, c]), mat, cnd, min_sep)
+        holes = _refine(np.vstack([holes, c]), mat, cnd, min_sep, fixed=2)
     order = np.lexsort((holes[:, 0], holes[:, 1]))
     return [_pt(hh) for hh in holes[order]], ""
+
+
+def _push(p, away, step, a, b, clear):
+    """The valid point within one grid step of p that is farthest from ``away``."""
+    fine = np.linspace(-step, step, 17)
+    xs, ys = p[0] + fine, p[1] + fine
+    inside, far = _grid_inside_and_clear(xs, ys, a, b, clear)
+    ok = inside & far
+    if not ok.any():
+        return p
+    gx, gy = np.meshgrid(xs, ys)
+    d = np.where(ok, np.hypot(gx - away[0], gy - away[1]), -1)
+    k = np.unravel_index(int(np.argmax(d)), d.shape)
+    return np.array([gx[k], gy[k]]) if d[k] > math.dist(p, away) else p
+
+
+def _farthest_pair(points, n=1500):
+    """The two points farthest apart (exact among the n points farthest from
+    the centre, which always include the pair)."""
+    if len(points) > n:
+        d = np.hypot(*(points - points.mean(axis=0)).T)
+        points = points[np.argsort(d)[-n:]]
+    d = np.hypot(points[:, None, 0] - points[None, :, 0], points[:, None, 1] - points[None, :, 1])
+    i, j = np.unravel_index(int(np.argmax(d)), d.shape)
+    return points[i], points[j]
 
 
 def _pt(p):
@@ -161,15 +184,15 @@ def _dist_to(points, centres):
     return out
 
 
-def _refine(holes, mat, cnd, min_sep, rounds=12):
+def _refine(holes, mat, cnd, min_sep, fixed=0, rounds=12):
     """Spread the holes evenly (Lloyd's algorithm): each hole moves to the
     candidate nearest the centre of its share of the part, i.e. the points
-    nearer to it than to any other hole. Symmetric parts get symmetric holes."""
+    nearer to it than to any other hole. The first ``fixed`` holes stay."""
     holes = holes.astype(float).copy()
     for _ in range(rounds):
         own = np.argmin(np.stack([np.hypot(mat[:, 0] - h[0], mat[:, 1] - h[1]) for h in holes]), axis=0)
         moved = False
-        for i in range(len(holes)):
+        for i in range(fixed, len(holes)):
             cell = mat[own == i]
             if not len(cell):
                 continue
@@ -194,7 +217,7 @@ def add_screws(sheets, settings) -> list[str]:
         if sh.process != "cnc":
             continue
         for pl in sh.parts:
-            pl.screws, note = place_screws(pl.loops, cnc.screw_diameter, cnc.screw_margin, cnc.screw_spacing)
+            pl.screws, note = place_screws(pl.loops, cnc.screw_diameter, cnc.screw_margin, cnc.screw_reach)
             name = pl.part.name
             if note and name not in seen:
                 seen.add(name)

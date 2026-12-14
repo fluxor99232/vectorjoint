@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QGraphicsItem, QGraphicsPathItem, QGraphicsRectIt
                                QGraphicsSimpleTextItem, QGraphicsView)
 
 from ..flatten import loop_polyline
-from ..export import sheet_caption, sheet_numbers
+from ..export import layer_color, sheet_caption, sheet_numbers
 from ..text import text_polylines
 from .theme import is_dark
 
@@ -82,25 +82,34 @@ class SheetView(QGraphicsView):
         dark = self._dark = is_dark()
         sheet_fill = QColor(58, 58, 62) if dark else QColor(255, 255, 255)
         sheet_pen = QPen(QColor(120, 120, 128), 0)
-        cut_pen = QPen(QColor(230, 40, 40), 0)
-        cut_pen.setCosmetic(True)
-        cut_pen.setWidthF(1.2)
-        eng_brush = QBrush(QColor(120, 160, 255) if dark else QColor(40, 90, 230))
+
+        def pen(color, width=1.2):
+            p = QPen(QColor(color), 0)
+            p.setCosmetic(True)
+            p.setWidthF(width)
+            return p
         self.setBackgroundBrush(QColor(38, 38, 41) if dark else QColor(232, 232, 236))
         ox = 0.0
         H = max((s.height for s in sheets), default=0)
         nums = sheet_numbers(sheets)
         for sh in sheets:
+            ms = settings.machine(sh.process) if hasattr(settings, "machine") else settings
+            # the preview uses the layer colours the files get
+            cut_pen = pen(layer_color(ms, "cut_color"))
+            inside = sh.process == "cnc" and getattr(ms, "inside_layer", False)
+            inside_pen = pen(layer_color(ms, "inside_color"))
+            eng_brush = QBrush(QColor(layer_color(ms, "engrave_color")))
             r = QGraphicsRectItem(ox, H - sh.height, sh.width, sh.height)
             r.setBrush(sheet_fill)
-            r.setPen(sheet_pen)
+            r.setPen(pen(layer_color(ms, "outline_color"), 1.5) if getattr(ms, "draw_sheet_outline", False)
+                     else sheet_pen)
             r.setZValue(-10)
             sc.addItem(r)
             self._items.append(r)
             self.sheet_rects[sh.index] = r.rect()
-            ms = settings.machine(sh.process) if hasattr(settings, "machine") else settings
             cap = QGraphicsSimpleTextItem(sheet_caption(sh, *nums[sh.index]))
-            cap.setBrush(QColor(150, 150, 156) if dark else QColor(90, 90, 96))
+            cap.setBrush(QColor(layer_color(ms, "info_color")) if getattr(ms, "sheet_info", False)
+                         else QColor(150, 150, 156) if dark else QColor(90, 90, 96))
             f = QFont()
             f.setPointSizeF(max(6.0, min(sh.width, 600) / 60))
             cap.setFont(f)
@@ -114,10 +123,14 @@ class SheetView(QGraphicsView):
                 item.setZValue(1)
                 sc.addItem(item)
                 self._items.append(item)
+                if inside and len(pl.loops) > pl.outer_count:
+                    ins = sc.addPath(loops_path(pl.loops[pl.outer_count:], H, ox), inside_pen)
+                    ins.setZValue(1.5)
+                    self._items.append(ins)
                 if pl.uncut:
-                    # CNC: areas the tool can't reach
-                    bad = sc.addPath(loops_path(pl.uncut, H, ox), QPen(QColor(255, 140, 0), 0),
-                                     QBrush(QColor(255, 140, 0, 150)))
+                    # CNC: areas the tool can't reach (hatched, so it isn't mistaken for a layer colour)
+                    bad = sc.addPath(loops_path(pl.uncut, H, ox), QPen(QColor(230, 120, 0), 0),
+                                     QBrush(QColor(230, 120, 0), Qt.DiagCrossPattern))
                     bad.setZValue(3)
                     bad.setToolTip(f"{pl.part.name}: the tool can't reach this area (see Issues)")
                     self._items.append(bad)
@@ -126,7 +139,7 @@ class SheetView(QGraphicsView):
                     sp = QPainterPath()
                     for x, y in pl.screws:
                         sp.addEllipse(x + ox - r, H - y - r, 2 * r, 2 * r)
-                    col = QColor(getattr(ms, "drill_color", "#ff00ff"))
+                    col = QColor(layer_color(ms, "drill_color"))
                     dr = sc.addPath(sp, QPen(col, 0), QBrush(col))
                     dr.setZValue(4)
                     dr.setToolTip(f"{pl.part.name}: {len(pl.screws)} screw holes, ⌀ {ms.screw_diameter:g} mm")
