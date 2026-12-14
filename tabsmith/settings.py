@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field, fields
 
 @dataclass
 class JointOverride:
-    kind: str = "auto"        # auto | fingers | tabs | halving | none
+    kind: str = "auto"        # auto | fingers | tabs | halving | split | butt | none
     count: int = 0            # number of segments, 0 = automatic
     flip: bool = False        # swap which plate owns which segment
     halving_split: float = 0.5  # cross-halving: where along the joint the two slots meet (0..1)

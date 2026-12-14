@@ -140,6 +140,18 @@ def shapr_corner(overlap=False, raised=False):
             ("Body 01", box(-200, -100, z0, x1, y1, z0 + 3))]
 
 
+def shapr_dividers(raised=False):
+    """Shapr3D-style box with a long divider and a cross partition (they cross-halve).
+    raised: the bottom sits 40 mm up and passes right through both dividers, which
+    therefore have to be split into upper and lower halves. Copies are 'Body 01 (1)'."""
+    z0 = 40 if raised else 0
+    return [("Body 01 (1)", box(-200, -3, 0, 200, 0, 100)),
+            ("Body 01", box(-200, 97, 0, 200, 100, 100)),
+            ("Body 01 (1)", box(-43, -100, 0, -40, 100, 100)),
+            ("Body 01", box(197, -100, 0, 200, 100, 100)),
+            ("Body 01", box(-200, -100, z0, 200, 100, z0 + 3))]
+
+
 MODELS = {
     "butt_box": butt_box,
     "overlap_box": overlap_box,
@@ -153,6 +165,8 @@ MODELS = {
     "shapr_overlap": lambda: shapr_corner(True, False),
     "shapr_nooverlap_raised": lambda: shapr_corner(False, True),
     "shapr_overlap_raised": lambda: shapr_corner(True, True),
+    "shapr_dividers": lambda: shapr_dividers(False),
+    "shapr_dividers_raised": lambda: shapr_dividers(True),
 }
 
 

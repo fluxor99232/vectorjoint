@@ -72,6 +72,7 @@ class Segment:
     s0: float
     s1: float
     owner: int   # plate index that keeps this piece
+    side: int = 0  # split joints: which half of the split plate this tab belongs to (+1 / -1)
 
 
 @dataclass
@@ -93,6 +94,7 @@ class Joint:
     end_owner: tuple = (None, None)   # corner owner constraint at s0 / s1 (plate index or None)
     open_a: tuple = (True, True)       # plate a has no material beyond s0 / s1
     open_b: tuple = (True, True)
+    split: int = -1                    # split joints: index of the plate that is cut in two
 
     @property
     def length(self) -> float:
@@ -243,6 +245,21 @@ def find_joints(plates: list[Plate], settings: Settings) -> JointResult:
     return JointResult(joints, corners, warnings)
 
 
+def _halving_options(jt: Joint) -> tuple[bool, bool]:
+    """(option A works, option B works): can each plate slide in from an open end?"""
+    return (jt.open_b[0] and jt.open_a[1]), (jt.open_a[0] and jt.open_b[1])
+
+
+def promote_splits(joints: list[Joint]) -> None:
+    """Two plates that pass right through each other where no halving slot can open to
+    an edge (a raised bottom through a divider) can't both stay in one piece.
+    Mark every crossing of such a pair as a split joint."""
+    bad = {(j.a, j.b) for j in joints if j.auto_kind == "halving" and not any(_halving_options(j))}
+    for j in joints:
+        if (j.a, j.b) in bad and j.auto_kind == "halving":
+            j.auto_kind = "split"
+
+
 def _analyse(key, A: Plate, B: Plate, core, shapes, plates, corners) -> Joint:
     d = unit(np.cross(A.normal, B.normal))
     vs = vertices(core)
@@ -348,6 +365,27 @@ def segment_joint(jt: Joint, plates: list[Plate], settings: Settings) -> None:
         jt.segments = [Segment(jt.s0, jt.s1, owner)]
         return
 
+    if kind == "split":
+        jt.segments = []
+        if jt.split not in (a, b):
+            return
+        P, Q = jt.split, (b if jt.split == a else a)
+        w = settings.tab_for(tmax)
+        min_seg = max(2.0, 0.8 * tmin)
+        n = ov.count if ov.count > 0 else max(1, round(L / w))
+        n = max(5, 4 * round((n - 1) / 4) + 1)           # Q, tab, Q, tab, ..., Q
+        while n > 5 and L / n < min_seg:
+            n -= 4
+        step = L / n
+        side = 1
+        for k in range(n):
+            if k % 2 == 0:
+                jt.segments.append(Segment(jt.s0 + k * step, jt.s0 + (k + 1) * step, Q))
+            else:
+                jt.segments.append(Segment(jt.s0 + k * step, jt.s0 + (k + 1) * step, P, side))
+                side = -side
+        return
+
     if kind == "halving":
         split = ov.halving_split if ov.halving_split != 0.5 else settings.halving_split
         m = jt.s0 + L * min(0.95, max(0.05, split))
@@ -444,6 +482,19 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
     report("Finding joints", 0.3)
     res = find_joints(plates, settings)
 
+    promote_splits(res.joints)
+    split_of: dict[tuple, int] = {}
+    for jt in res.joints:
+        if (settings.joint(jt.key).kind if settings.joint(jt.key).kind != "auto" else jt.auto_kind) != "split":
+            continue
+        pair = (jt.a, jt.b)
+        P = min(pair, key=lambda i: (plates[i].face_area, -i))   # the bigger plate stays whole
+        if settings.joint(jt.key).flip:
+            P = jt.b if P == jt.a else jt.a
+        split_of.setdefault(pair, P)
+    for jt in res.joints:
+        jt.split = split_of.get((jt.a, jt.b), -1)
+
     report("Laying out fingers", 0.55)
     for jt in res.joints:
         segment_joint(jt, plates, settings)
@@ -452,6 +503,7 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
 
     report("Cutting joints", 0.65)
     removals: dict[int, list] = {p.index: [] for p in plates}
+    split_tabs: dict[tuple, dict] = {}   # (P, Q) -> {+1: [pieces], -1: [pieces]}
     cl = max(0.0, settings.clearance)
     for jt in res.joints:
         if not jt.segments:
@@ -464,6 +516,8 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
             piece = common(jt.region, _slab(jt, lo, hi, size))
             if volume(piece) > MIN_VOL:
                 removals[loser].append(piece)
+                if sg.side:
+                    split_tabs.setdefault((sg.owner, loser), {1: [], -1: []})[sg.side].append(piece)
     for k in res.corners:
         for i in k.plates:
             if i != k.owner:
@@ -481,5 +535,76 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
         if len(ss) > 1:
             p.warnings.append(f"joints split this part into {len(ss)} pieces")
         p.shape = shp
+
+    if split_tabs:
+        report("Splitting parts", 0.75)
+        _apply_splits(plates, split_tabs, res)
     res.info = msgs
     return res
+
+
+_SIDE_NAMES = {0: ("left", "right"), 1: ("front", "back"), 2: ("lower", "upper")}
+
+
+def _halfspace(Q: Plate, side: int, size: float):
+    """Everything on one side of Q's mid plane, as a big box."""
+    n = np.asarray(Q.normal, float) * side
+    ref = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0, 1.0, 0])
+    x = unit(np.cross(n, ref))
+    y = np.cross(n, x)
+    o = np.asarray(Q.normal, float) * Q.mid - x * size / 2 - y * size / 2
+    return oriented_box(o, x, n, size, size, size / 2)
+
+
+def _apply_splits(plates: list[Plate], split_tabs: dict, res: JointResult) -> None:
+    """Cut each split plate in two along the plate it crosses. Tabs of the joint
+    alternate between the two halves, so both stay locked into the whole plate."""
+    import copy as _copy
+    lo = np.min([bbox(p.extended)[0] for p in plates], axis=0)
+    hi = np.max([bbox(p.extended)[1] for p in plates], axis=0)
+    size = 4 * float(np.linalg.norm(hi - lo)) + 100
+    by_plate: dict[int, list] = {}
+    for (P, Q), tabs in split_tabs.items():
+        by_plate.setdefault(P, []).append((Q, tabs))
+    for P, items in by_plate.items():
+        base = plates[P]
+        pieces = [(base.shape, [])]          # (shape, name suffixes)
+        for Q, tabs in items:
+            Qp = plates[Q]
+            ax = int(np.argmax(np.abs(Qp.normal)))
+            names = _SIDE_NAMES[ax] if abs(Qp.normal[ax]) > 0.9 else ("1", "2")
+            nxt = []
+            for shp, suf in pieces:
+                for side in (1, -1):
+                    keep = common(shp, _halfspace(Qp, side, size))
+                    other = [common(shp, t) for t in tabs[-side]]
+                    mine = [common(shp, t) for t in tabs[side]]
+                    keep = cut_many(keep, [o for o in other if volume(o) > MIN_VOL])
+                    mine = [m for m in mine if volume(m) > MIN_VOL]
+                    if mine:
+                        keep = fuse_many([keep] + mine)
+                    keep = unify(keep)
+                    if volume(keep) <= MIN_VOL:
+                        continue
+                    positive = (side > 0) == (Qp.normal[ax] > 0)
+                    nxt.append((keep, suf + [names[1] if positive else names[0]]))
+            pieces = nxt
+        if len(pieces) < 2:
+            continue
+        base_name = base.name
+        for k, (shp, suf) in enumerate(pieces):
+            name = f"{base_name} ({', '.join(suf)})"
+            if k == 0:
+                q = base
+            else:
+                q = _copy.copy(base)
+                q.index = len(plates)
+                q.warnings = list(base.warnings)
+                plates.append(q)
+            q.name = name
+            q.shape = shp
+            q.split_from = base.index
+            ss = [s for s in solids(shp) if volume(s) > MIN_VOL]
+            q.warnings = [w for w in q.warnings if "split this part" not in w]
+            if len(ss) > 1:
+                q.warnings.append(f"joints split this part into {len(ss)} pieces")

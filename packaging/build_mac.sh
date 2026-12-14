@@ -3,14 +3,21 @@
 #
 #   packaging/build_mac.sh            # for this Mac's architecture
 #
-# Needs Python 3.11-3.13. If `uv` is installed it fetches a suitable Python
-# itself; otherwise install one with `brew install python@3.12` or from python.org.
+# Needs nothing installed beforehand: it uses `uv` (and fetches it from astral.sh if
+# missing), which downloads a suitable Python by itself. Set NO_UV=1 to use your own
+# Python 3.11-3.13 instead.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 VENV="$ROOT/build/venv"
+export PATH="$HOME/.local/bin:$PATH"
 
-if command -v uv >/dev/null 2>&1; then
+if [ -z "${NO_UV:-}" ] && ! command -v uv >/dev/null 2>&1; then
+  echo "==> installing uv (Python package manager) into ~/.local/bin"
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+fi
+
+if [ -z "${NO_UV:-}" ] && command -v uv >/dev/null 2>&1; then
   uv venv --python 3.12 "$VENV"
   PIP="uv pip install --python $VENV/bin/python"
 else
@@ -31,7 +38,7 @@ else
   PIP="$VENV/bin/python -m pip install"
 fi
 
-$PIP -r requirements.txt pyinstaller
+$PIP -r requirements.txt pyinstaller pytest
 
 echo "==> icon"
 rm -rf packaging/Tabsmith.iconset
@@ -58,4 +65,5 @@ rm -rf "$STAGE"
 
 echo
 echo "Done: dist/Tabsmith.app and dist/Tabsmith.dmg"
+echo "Drag dist/Tabsmith.app into Applications, or run: open dist/Tabsmith.dmg"
 echo "Command line: dist/Tabsmith.app/Contents/MacOS/Tabsmith cli design.step --watch"

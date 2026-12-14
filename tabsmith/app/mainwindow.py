@@ -23,7 +23,7 @@ from .worker import Worker
 
 STEP_FILTER = "STEP files (*.step *.stp *.STEP *.STP)"
 KIND_ITEMS = [("auto", "Auto"), ("fingers", "Fingers"), ("tabs", "Tabs"),
-              ("halving", "Halving"), ("butt", "Butt"), ("none", "Leave as is")]
+              ("halving", "Halving"), ("split", "Split"), ("butt", "Butt"), ("none", "Leave as is")]
 KIND_NAMES = dict(KIND_ITEMS)
 
 HELP_TEXT = """
@@ -36,6 +36,9 @@ the natural way in Shapr3D) or let them <b>overlap</b> at the corner. Both work.
 <li>Plates that cross each other become <b>cross-halving</b> joints. A plate whose edge sits in the middle
 of another becomes <b>tabs through slots</b>. Edge-to-edge corners become <b>finger joints</b>.
 Corners where three plates meet are handled automatically.</li>
+<li>If a plate passes <b>right through</b> another so that no halving slot could open to an edge
+(a raised bottom through the dividers), the smaller plate is <b>split</b> into two halves whose tabs
+alternate through slots in the bigger one. Choose <i>Flip</i> on that joint to split the other plate instead.</li>
 <li>Bodies you rename in Shapr3D keep their names; unnamed ones ("Body 01") are named from
 their position (Bottom, Back, Left, Shelf, Divider...). Names become the engraved labels and
 keep your per-joint settings across re-exports.</li>

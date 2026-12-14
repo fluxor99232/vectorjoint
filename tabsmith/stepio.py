@@ -25,7 +25,8 @@ _name_id = _static(TDataStd_Name, "GetID")
 
 import re
 
-GENERIC = re.compile(r"^\s*(body|solid|part|root|component|brep|shape|open\s*cascade.*|unnamed)?\s*[#(]?\d*[)]?\s*$", re.I)
+GENERIC = re.compile(r"^\s*(body|solid|part|root|component|brep|shape|open\s*cascade.*|unnamed)?\s*[#(]?\d*[)]?"
+                     r"(\s*\(\d+\))?\s*$", re.I)   # also "Body 01 (1)", Shapr3D's copies
 
 
 def is_generic(name: str) -> bool:

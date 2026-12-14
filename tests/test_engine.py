@@ -46,6 +46,8 @@ EXPECTED = {
     "shapr_overlap": (3, 3, {"fingers": 3}),
     "shapr_nooverlap_raised": (3, 3, {"fingers": 1, "tabs": 2}),
     "shapr_overlap_raised": (3, 4, {"fingers": 2, "tabs": 2}),
+    "shapr_dividers": (5, 12, {"fingers": 5, "tabs": 6, "halving": 1}),
+    "shapr_dividers_raised": (7, 16, {"fingers": 2, "tabs": 8, "halving": 2, "split": 4}),
 }
 
 
@@ -195,7 +197,38 @@ def test_unnamed_bodies_are_named_by_position(step_files):
 
 def test_generic_name_detection():
     from tabsmith.stepio import is_generic
-    for n in ["Body 01", "Body", "root", "Solid1", "Part 3", "", "Body (2)"]:
+    for n in ["Body 01", "Body", "root", "Solid1", "Part 3", "", "Body (2)", "Body 01 (1)"]:
         assert is_generic(n), n
     for n in ["Back", "Side L", "Lid", "Body panel"]:
         assert not is_generic(n), n
+
+
+def test_plate_through_plate_is_split(step_files):
+    """A raised bottom passing right through two dividers: the dividers are split into
+    upper and lower halves whose tabs alternate through slots in the bottom."""
+    pl, res, s = run(step_files["shapr_dividers_raised"])
+    names = sorted(p.name for p in res.plates)
+    assert names == ["Back", "Bottom", "Divider (lower)", "Divider (upper)",
+                     "Partition (lower)", "Partition (upper)", "Right"]
+    bottom = next(p for p in res.plates if p.name == "Bottom")
+    for jt in res.joints:
+        if jt.kind != "split":
+            continue
+        assert jt.split != bottom.index
+        tabs = [sg.side for sg in jt.segments if sg.owner == jt.split]
+        assert 1 in tabs and -1 in tabs
+        assert jt.segments[0].owner == jt.segments[-1].owner == bottom.index
+    assert not pl.all_warnings()
+
+    # flipping a split joint splits the other plate instead
+    from tabsmith.settings import JointOverride
+    s2 = Settings()
+    for j in res.joints:
+        if j.kind == "split" and "Divider" in j.key:
+            s2.joint_overrides[j.key] = JointOverride(flip=True)
+    pl2 = Pipeline(); pl2.load(step_files["shapr_dividers_raised"]); res2 = pl2.run(s2)
+    names = {p.name for p in res2.plates}
+    assert {"Bottom (front)", "Bottom (back)", "Divider"} <= names, names
+    for i, a in enumerate(res2.plates):
+        for b in res2.plates[i + 1:]:
+            assert volume(common(a.shape, b.shape)) < 1e-2, (a.name, b.name)

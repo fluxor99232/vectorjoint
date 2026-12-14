@@ -31,6 +31,7 @@ class Plate:
     face_area: float
     warnings: list = field(default_factory=list)
     extended: object = None    # solid after butt extension (before joints)
+    split_from: int = -1       # set on the halves of a plate that a split joint cut in two
 
     @property
     def bottom(self) -> float:
@@ -181,7 +182,10 @@ def auto_name(plates: list, generic: set) -> None:
         names = []
         for p in ps:
             f = (pos(p) - lo[ax]) / span
-            names.append(low if f < 0.5 and p is ps[0] else high if f >= 0.5 and p is ps[-1] else mid)
+            # a wall must sit near the outside of the assembly, or it's a divider; the lowest
+            # horizontal plate is the bottom even when it is raised
+            edge = 0.5 if ax == 2 else 0.25
+            names.append(low if f < edge and p is ps[0] else high if f > 1 - edge and p is ps[-1] else mid)
         # several plates with the same role get numbers
         for role in set(names):
             idx = [i for i, n in enumerate(names) if n == role]
