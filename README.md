@@ -29,7 +29,7 @@ your laser software.
    plates is given to exactly one of them, so the finished parts never overlap and
    no material goes missing. The test suite checks both on every sample model.
 4. **Flattens, compensates kerf, nests, exports.** Outlines keep true arcs and
-   circles (DXF LWPOLYLINE bulges / SVG arcs), are offset by half the kerf, packed
+   circles (DXF LWPOLYLINE bulges / SVG arcs), optionally offset by half the kerf, packed
    onto sheets of your laser bed's size, and labelled with the part name on a
    separate engrave layer (blue, versus red for cut).
 
@@ -85,7 +85,7 @@ This also works on Windows and Linux.
 
 ```bash
 tabsmith design.step                        # -> design_cut.svg
-tabsmith design.step -f both --sheet 600x400 --kerf 0.12
+tabsmith design.step -f both --sheet 750x460 --kerf 0.1
 tabsmith design.step --watch                # re-export whenever the file changes
 ```
 
@@ -105,9 +105,17 @@ tune joints in the app and batch-export from a script.
 | Halving split | Where crossing slots meet (0.5 = half way). |
 | 3-way corners go to | Largest part, or the part with the highest priority (Parts list). |
 | Extend butt joints | Treat plates touching another plate's face as going through it. |
-| Kerf | Beam width; outlines are offset by half. Raise it for a tighter press fit. |
-| Sheet width / height | Your bed or stock size. Height "Unlimited" makes one strip. |
+| Kerf compensation | **In LightBurn** (default): parts are exported at their true size and LightBurn's Kerf Offset, stored with your material settings, does the rest. **In Tabsmith**: outlines are offset by half the kerf here; switch Kerf Offset off in LightBurn. |
+| Kerf by thickness | Used with *In Tabsmith*: kerf per material thickness, e.g. `3: 0.1, 6: 0.15`. *Other thicknesses* covers the rest. |
+| Sheet width / height | Your bed or stock size (default 750 × 460 mm). Height "Unlimited" makes one strip. |
 | Format | SVG, DXF or both; optionally one file per sheet. |
+
+## LightBurn
+
+Import the SVG (or DXF): cuts are pure red and land on LightBurn layer 02, part
+names are pure blue and land on layer 01 (set it to Line at low power, or Fill,
+for engraving). Sizes are in millimetres, so nothing needs scaling. Apply your
+material preset to layer 02 and its Kerf Offset takes care of the fit.
 
 ## Modelling tips
 

@@ -18,7 +18,7 @@ def build_parser():
     ap.add_argument("-o", "--output", help="output base path (default: next to the STEP file)")
     ap.add_argument("-f", "--format", choices=["svg", "dxf", "both"])
     ap.add_argument("--finger", type=float, help="finger width in mm (0 = auto)")
-    ap.add_argument("--kerf", type=float, help="laser kerf in mm")
+    ap.add_argument("--kerf", type=float, help="compensate this kerf (mm) in Tabsmith instead of LightBurn")
     ap.add_argument("--clearance", type=float, help="extra gap per finger side in mm")
     ap.add_argument("--sheet", help="sheet size WxH in mm, e.g. 600x400 (H=0: unlimited)")
     ap.add_argument("--no-labels", action="store_true")
@@ -37,7 +37,7 @@ def settings_from_args(a) -> Settings:
     if a.finger is not None:
         s.finger_width = a.finger
     if a.kerf is not None:
-        s.kerf = a.kerf
+        s.kerf, s.kerf_table, s.kerf_in = a.kerf, "", "tabsmith"
     if a.clearance is not None:
         s.clearance = a.clearance
     if a.sheet:

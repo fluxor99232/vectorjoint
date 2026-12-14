@@ -120,7 +120,7 @@ def test_overrides(step_files):
 
 def test_kerf_grows_parts(step_files):
     _, r0, _ = run(step_files["butt_box"], kerf=0)
-    _, r1, _ = run(step_files["butt_box"], kerf=0.2)
+    _, r1, _ = run(step_files["butt_box"], kerf=0.2, kerf_in="tabsmith", kerf_table="")
     from tabsmith.flatten import loop_area
     a0 = abs(loop_area(r0.parts[0].outer))
     a1 = abs(loop_area(r1.parts[0].outer))
@@ -250,3 +250,12 @@ def test_pieces_modelled_separately_interlock(step_files):
         assert owners[0] == owners[-1] == jt.b
         assert jt.a in owners and jt.partner in owners
     assert not pl.all_warnings()
+
+
+def test_kerf_per_thickness():
+    s = Settings()
+    assert s.kerf_for(3) == 0                     # LightBurn compensates by default
+    s.kerf_in = "tabsmith"
+    s.kerf_table = "3: 0.1, 6mm: 0.15; junk"
+    s.kerf = 0.2
+    assert s.kerf_for(3.0) == 0.1 and s.kerf_for(6.02) == 0.15 and s.kerf_for(4) == 0.2

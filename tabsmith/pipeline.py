@@ -13,7 +13,7 @@ from .settings import Settings
 from .stepio import read_step
 
 # settings that only affect a given stage (anything else re-runs the joints)
-FLATTEN_KEYS = {"kerf"}
+FLATTEN_KEYS = {"kerf", "kerf_in", "kerf_table"}
 LAYOUT_KEYS = {"sheet_width", "sheet_height", "spacing", "margin", "allow_rotation",
                "group_by_thickness", "labels", "label_height"}
 OUTPUT_KEYS = {"draw_sheet_outline", "output_format", "file_per_sheet"}
@@ -72,7 +72,7 @@ class Pipeline:
         res = self.result
         s = settings
         jk = repr(_joint_relevant(s))
-        fk = (jk, s.kerf)
+        fk = (jk, s.kerf_in, s.kerf_table, s.kerf)
         lk = (fk, repr(_layout_relevant(s)))
 
         if jk != self._joint_key:
@@ -108,7 +108,7 @@ class Pipeline:
                 progress("Flattening parts", 0.85)
             res.parts = []
             for p in res.plates:
-                part = flatten(p, s.kerf)
+                part = flatten(p, s.kerf_for(p.thickness))
                 res.parts.append(part)
             self._flat_key = fk
             self._layout_key = None

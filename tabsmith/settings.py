@@ -39,11 +39,14 @@ class Settings:
     halving_split: float = 0.5
 
     # --- cutting
-    kerf: float = 0.15                  # mm, outlines are offset by kerf/2
+    kerf_in: str = "lightburn"          # lightburn: export true size, LightBurn's kerf offset does it
+                                        # tabsmith: outlines are offset by half the kerf here
+    kerf_table: str = "3: 0.1"          # kerf per material thickness, "thickness: kerf, ..."
+    kerf: float = 0.1                   # mm, kerf for thicknesses not in the table
 
     # --- layout
-    sheet_width: float = 600.0
-    sheet_height: float = 400.0         # 0 = unlimited (one long sheet)
+    sheet_width: float = 750.0
+    sheet_height: float = 460.0         # 0 = unlimited (one long sheet)
     spacing: float = 4.0
     margin: float = 5.0
     allow_rotation: bool = True
@@ -73,6 +76,15 @@ class Settings:
 
     def tab_for(self, thickness: float) -> float:
         return self.tab_width if self.tab_width > 0 else self.finger_for(thickness)
+
+    def kerf_for(self, thickness: float) -> float:
+        """Kerf Tabsmith compensates for this material thickness (0 when LightBurn does it)."""
+        if self.kerf_in != "tabsmith":
+            return 0.0
+        for t, k in parse_kerf_table(self.kerf_table).items():
+            if abs(t - thickness) <= max(0.1, self.thickness_tolerance):
+                return k
+        return self.kerf
 
     # ------------------------------------------------------------------
     def to_dict(self) -> dict:
@@ -114,3 +126,17 @@ def _dc(kind, d):
 
 def sidecar_path(step_path: str) -> str:
     return os.path.splitext(step_path)[0] + ".tabsmith.json"
+
+
+def parse_kerf_table(text: str) -> dict:
+    """'3: 0.1, 6: 0.15' -> {3.0: 0.1, 6.0: 0.15}; junk entries are ignored."""
+    out = {}
+    for item in (text or "").replace(";", ",").split(","):
+        if ":" not in item and "=" not in item:
+            continue
+        t, _, k = item.replace("=", ":").partition(":")
+        try:
+            out[float(t.strip().removesuffix("mm").strip())] = float(k.strip().removesuffix("mm").strip())
+        except ValueError:
+            pass
+    return out

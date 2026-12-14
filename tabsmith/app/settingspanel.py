@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QLabel, QLineEdit,
                                QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from ..settings import Settings
@@ -41,8 +41,15 @@ SECTIONS = [
          "Shapr3D style: plates touching another plate's face are extended into it to form a joint."),
     ]),
     ("Cutting", [
-        ("kerf", "Kerf", lambda: _dspin(0, 1, 0.01, 3),
-         "Width of the laser cut. Outlines are offset by half of it: increase for a tighter fit."),
+        ("kerf_in", "Kerf compensation", lambda: _combo([("lightburn", "In LightBurn"),
+                                                         ("tabsmith", "In Tabsmith")]),
+         "In LightBurn: parts are exported at their true size and LightBurn's Kerf Offset "
+         "(stored with your material settings) does the compensation.\n"
+         "In Tabsmith: outlines are offset here; turn Kerf Offset off in LightBurn."),
+        ("kerf_table", "Kerf by thickness", lambda: _line("3: 0.1"),
+         "Kerf per material thickness, as 'thickness: kerf', separated by commas, e.g. 3: 0.1, 6: 0.15"),
+        ("kerf", "Other thicknesses", lambda: _dspin(0, 1, 0.01, 3),
+         "Kerf for thicknesses not in the table. Increase for a tighter fit."),
         ("thickness_tolerance", "Thickness tolerance", lambda: _dspin(0.001, 1, 0.01, 3),
          "How exactly faces must line up to count as one plate thickness."),
     ]),
@@ -59,7 +66,8 @@ SECTIONS = [
         ("output_format", "Format", lambda: _combo([("svg", "SVG"), ("dxf", "DXF"), ("both", "SVG + DXF")]), ""),
         ("labels", "", lambda: QCheckBox("Engrave part names"), "Blue engrave layer with each part's name."),
         ("label_height", "Label height", lambda: _dspin(1, 50, 0.5, 1), ""),
-        ("draw_sheet_outline", "", lambda: QCheckBox("Draw sheet outline"), "Grey outline layer."),
+        ("draw_sheet_outline", "", lambda: QCheckBox("Draw sheet outline"),
+         "Grey outline layer. In LightBurn, switch that layer's Output off so it isn't cut."),
         ("file_per_sheet", "", lambda: QCheckBox("One file per sheet"), ""),
     ]),
 ]
@@ -69,6 +77,13 @@ def _spin(lo, hi):
     w = QSpinBox()
     w.setRange(lo, hi)
     w.setKeyboardTracking(False)
+    w.setAlignment(Qt.AlignRight)
+    return w
+
+
+def _line(placeholder=""):
+    w = QLineEdit()
+    w.setPlaceholderText(placeholder)
     w.setAlignment(Qt.AlignRight)
     return w
 
@@ -117,12 +132,20 @@ class SettingsPanel(QScrollArea):
     def _connect(self, w):
         if isinstance(w, QCheckBox):
             w.toggled.connect(self._emit)
+        elif isinstance(w, QLineEdit):
+            w.editingFinished.connect(self._emit)
         elif isinstance(w, QComboBox):
             w.currentIndexChanged.connect(self._emit)
         else:
             w.valueChanged.connect(self._emit)
 
+    def _sync_enabled(self):
+        own = self.widgets["kerf_in"].currentData() == "tabsmith"
+        self.widgets["kerf_table"].setEnabled(own)
+        self.widgets["kerf"].setEnabled(own)
+
     def _emit(self, *_):
+        self._sync_enabled()
         if not self._loading:
             self.changed.emit()
 
@@ -133,6 +156,8 @@ class SettingsPanel(QScrollArea):
                 v = getattr(s, attr)
                 if isinstance(w, QCheckBox):
                     w.setChecked(bool(v))
+                elif isinstance(w, QLineEdit):
+                    w.setText(str(v))
                 elif isinstance(w, QComboBox):
                     i = w.findData(v)
                     w.setCurrentIndex(max(0, i))
@@ -140,11 +165,14 @@ class SettingsPanel(QScrollArea):
                     w.setValue(v)
         finally:
             self._loading = False
+        self._sync_enabled()
 
     def apply(self, s: Settings):
         for attr, w in self.widgets.items():
             if isinstance(w, QCheckBox):
                 setattr(s, attr, w.isChecked())
+            elif isinstance(w, QLineEdit):
+                setattr(s, attr, w.text().strip())
             elif isinstance(w, QComboBox):
                 setattr(s, attr, w.currentData())
             elif isinstance(w, QSpinBox):
