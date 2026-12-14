@@ -85,8 +85,9 @@ def _svg_loop(lp, H, ox=0.0):
             continue
         r = c / (2 * math.sin(abs(theta) / 2))
         large = 1 if abs(theta) > math.pi else 0
-        # CCW in y-up becomes CW in y-down: SVG sweep-flag 1 = clockwise on screen
-        sweep = 1 if theta > 0 else 0
+        # flipping y and SVG's y-down screen cancel out: a CCW arc still looks CCW,
+        # and SVG's sweep-flag 1 means clockwise on screen
+        sweep = 0 if theta > 0 else 1
         d.append(f"A{_f(r)},{_f(r)} 0 {large} {sweep} {_f(nx + ox)},{_f(H - ny)}")
     d.append("Z")
     return "".join(d)

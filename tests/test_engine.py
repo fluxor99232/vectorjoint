@@ -154,3 +154,29 @@ def test_layout_respects_sheet(step_files):
 def test_mixed_thickness_gets_separate_sheets(step_files):
     pl, res, s = run(step_files["mixed_box"])
     assert sorted({sh.thickness for sh in res.sheets}) == [3.0, 6.0]
+
+
+def test_arcs_bulge_the_right_way():
+    """A quarter-round corner must stay convex in SVG and in the preview geometry."""
+    import math
+    import re
+    from types import SimpleNamespace
+    from tabsmith.export import sheet_svg
+    from tabsmith.flatten import arc_points
+    # preview maths: CCW quarter arc from (1,0) to (0,1) passes through 45 deg
+    pts = arc_points((1, 0), (0, 1), math.tan(math.pi / 8), 1)
+    mid = pts[len(pts) // 2 - 1]
+    assert abs(math.hypot(*mid) - 1) < 1e-9 and mid[0] > 0 and mid[1] > 0
+    # SVG: render the same square-with-rounded-corner and sample the arc
+    loop = [(0, 0, 0), (10, 0, 0), (10, 8, math.tan(math.pi / 8)), (8, 10, 0), (0, 10, 0)]
+    part = SimpleNamespace(name="p")
+    pl = SimpleNamespace(loops=[loop], part=part, label_size=0)
+    sh = SimpleNamespace(index=0, thickness=3, width=10, height=10, parts=[pl])
+    svg = sheet_svg([sh], SimpleNamespace(labels=False, draw_sheet_outline=False))
+    arc = re.search(r"A([\d.]+),[\d.]+ 0 (\d) (\d) ([\d.]+),([\d.]+)", svg)
+    assert arc, svg
+    r, large, sweep = float(arc.group(1)), int(arc.group(2)), int(arc.group(3))
+    assert abs(r - 2) < 1e-6 and large == 0
+    # from (10, 8) to (8, 10) y-up == screen (10, 2) -> (8, 0): convex corner means the
+    # centre is at screen (8, 2), i.e. counter-clockwise on screen -> sweep-flag 0
+    assert sweep == 0
