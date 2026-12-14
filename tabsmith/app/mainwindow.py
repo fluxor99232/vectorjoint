@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from .. import __version__
 from ..export import export_all
+from ..project import EXTENSION as PROJECT_EXT, Project, is_project_path
 from ..settings import JointOverride, PartOverride, Settings, sidecar_path
 from .settingspanel import SettingsPanel
 from .sheetview import SheetView
@@ -22,6 +23,9 @@ from .viewer3d import Viewer3D
 from .worker import Worker
 
 STEP_FILTER = "STEP files (*.step *.stp *.STEP *.STP)"
+PROJECT_FILTER = f"Tabsmith projects (*{PROJECT_EXT})"
+OPEN_FILTER = f"Projects and STEP files (*{PROJECT_EXT} *.step *.stp *.STEP *.STP);;{PROJECT_FILTER};;{STEP_FILTER}"
+OPENABLE = (PROJECT_EXT, ".step", ".stp")
 KIND_ITEMS = [("auto", "Auto"), ("fingers", "Fingers"), ("tabs", "Tabs"),
               ("halving", "Halving"), ("split", "Split"), ("butt", "Butt"), ("none", "Leave as is")]
 KIND_NAMES = dict(KIND_ITEMS)
@@ -62,7 +66,10 @@ class MainWindow(QMainWindow):
         self.setUnifiedTitleAndToolBarOnMac(True)
         self.resize(1440, 900)
         self.qs = QSettings("Tabsmith", "Tabsmith")
-        self.path: str | None = None
+        self.path: str | None = None            # the STEP file being shown
+        self.project_path: str | None = None    # the .tabsmith project, if one is open
+        self.project_output = ""                # the project's output base ("" = next to the STEP)
+        self._last_export = None
         self.settings = self._default_settings()
         self.payload = None
         self._busy = False
@@ -112,6 +119,9 @@ class MainWindow(QMainWindow):
         st = self.style()
         A = lambda text, slot, key=None, icon=None: self._action(text, slot, key, icon)
         self.act_open = A("Open…", self.open_dialog, QKeySequence.Open, "document-open")
+        self.act_save = A("Save Project", self.save_project, QKeySequence.Save)
+        self.act_save.setToolTip("Save the settings and overrides of this design as a Tabsmith project")
+        self.act_save_as = A("Save Project As…", self.save_project_as, QKeySequence("Ctrl+Shift+S"))
         self.act_reload = A("Reload", self.reload, QKeySequence("Ctrl+R"), "view-refresh")
         self.act_export = A("Export", self.export_quick, QKeySequence("Ctrl+E"), "document-save")
         self.act_export_as = A("Export As…", self.export_as, QKeySequence("Ctrl+Shift+E"))
@@ -289,7 +299,7 @@ class MainWindow(QMainWindow):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.addStretch(1)
-        title = QLabel("Drop a STEP file here")
+        title = QLabel("Drop a STEP file or Tabsmith project here")
         title.setAlignment(Qt.AlignCenter)
         title.setStyleSheet("font-size: 22px; font-weight: 600;")
         sub = QLabel("Export your design from Shapr3D as STEP. Tabsmith finds the plates, adds finger joints, "
@@ -300,7 +310,7 @@ class MainWindow(QMainWindow):
         sub.setStyleSheet("color: palette(mid);")
         row = QHBoxLayout()
         row.addStretch(1)
-        b1 = QPushButton("Open STEP File…")
+        b1 = QPushButton("Open…")
         b1.setDefault(True)
         b1.clicked.connect(self.open_dialog)
         b2 = QPushButton("How to Model")
@@ -326,6 +336,10 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_open)
         self.recent_menu = m.addMenu("Open Recent")
         self._refresh_recent()
+        m.addSeparator()
+        m.addAction(self.act_save)
+        m.addAction(self.act_save_as)
+        m.addSeparator()
         m.addAction(self.act_reload)
         m.addAction(self.act_watch)
         m.addSeparator()
@@ -351,25 +365,69 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ files
     def open_dialog(self):
-        start = os.path.dirname(self.path) if self.path else self.qs.value("lastdir", os.path.expanduser("~"))
-        p, _ = QFileDialog.getOpenFileName(self, "Open STEP File", start, STEP_FILTER)
+        start = os.path.dirname(self.project_path or self.path) if self.path else \
+            self.qs.value("lastdir", os.path.expanduser("~"))
+        p, _ = QFileDialog.getOpenFileName(self, "Open", start, OPEN_FILTER)
         if p:
             self.open_file(p)
 
     def open_file(self, path):
+        """Open a STEP file or a Tabsmith project."""
         path = os.path.abspath(path)
         if not os.path.exists(path):
             QMessageBox.warning(self, "Tabsmith", f"File not found:\n{path}")
             return
+        if not self._maybe_save():
+            return
+        if is_project_path(path):
+            self._open_project(path)
+            return
+        self.project_path = None
+        self.project_output = ""
+        self._open_step(path, None)
+
+    def _open_project(self, path):
+        try:
+            project = Project.load(path)
+        except IOError as e:
+            QMessageBox.warning(self, "Tabsmith", str(e))
+            return
+        relinked = False
+        if not os.path.exists(project.step):
+            box = QMessageBox(QMessageBox.Warning, "Tabsmith",
+                              f"The STEP file of {os.path.basename(path)} was not found:", parent=self)
+            box.setInformativeText(project.step)
+            locate = box.addButton("Locate…", QMessageBox.AcceptRole)
+            box.addButton(QMessageBox.Cancel)
+            box.exec()
+            if box.clickedButton() is not locate:
+                return
+            p, _ = QFileDialog.getOpenFileName(self, "Locate STEP File", os.path.dirname(path), STEP_FILTER)
+            if not p:
+                return
+            project.step = os.path.abspath(p)
+            relinked = True
+        self.project_path = path
+        self.project_output = project.output
+        self._open_step(project.step, project.settings)
+        self._add_recent(path)
+        if relinked:
+            self._mark_dirty()
+
+    def _open_step(self, path, settings: Settings | None):
+        """Show a STEP file, with ``settings`` (from a project) or else its sidecar."""
         if self.watcher.files():
             self.watcher.removePaths(self.watcher.files())
         if self.watcher.directories():
             self.watcher.removePaths(self.watcher.directories())
         self.path = path
-        self.qs.setValue("lastdir", os.path.dirname(path))
-        self._add_recent(path)
+        self.qs.setValue("lastdir", os.path.dirname(self.project_path or path))
+        if not self.project_path:
+            self._add_recent(path)
         sc = sidecar_path(path)
-        if os.path.exists(sc):
+        if settings is not None:
+            self.settings = settings
+        elif os.path.exists(sc):
             try:
                 self.settings = Settings.load(sc)
             except Exception as e:
@@ -378,12 +436,87 @@ class MainWindow(QMainWindow):
         else:
             self.settings = self._default_settings()
         self.panel.load(self.settings)
-        self.setWindowFilePath(path)
-        self.setWindowTitle(f"{os.path.basename(path)} — Tabsmith")
+        self._set_clean()
         self._watch_toggled(self.act_watch.isChecked())
         self._last_sig = self._sig()
         self.payload = None
+        self._last_export = None
+        self._update_enabled()
         self._load()
+
+    # ------------------------------------------------------------------ projects
+    def _update_title(self):
+        doc = self.project_path or self.path
+        if not doc:
+            self.setWindowTitle("Tabsmith")
+            return
+        self.setWindowFilePath(doc)
+        name = os.path.basename(doc)
+        if self.project_path:
+            name = os.path.splitext(name)[0]
+        # [*] shows the unsaved-changes marker
+        self.setWindowTitle(f"{name}[*] — Tabsmith")
+
+    def _set_clean(self):
+        self.setWindowModified(False)
+        self._update_title()
+
+    def _mark_dirty(self):
+        if self.project_path:
+            self.setWindowModified(True)
+
+    def _maybe_save(self) -> bool:
+        """Offer to save an edited project. False if the user cancelled."""
+        if not (self.project_path and self.isWindowModified()):
+            return True
+        box = QMessageBox(QMessageBox.Warning, "Tabsmith",
+                          f"Save changes to {os.path.basename(self.project_path)}?", parent=self)
+        box.setInformativeText("Your changes will be lost if you don't save them.")
+        box.setStandardButtons(QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        box.setDefaultButton(QMessageBox.Save)
+        r = box.exec()
+        if r == QMessageBox.Save:
+            return self.save_project()
+        return r == QMessageBox.Discard
+
+    def save_project(self) -> bool:
+        if not self.path:
+            return False
+        if not self.project_path:
+            return self.save_project_as()
+        return self._write_project(self.project_path)
+
+    def save_project_as(self) -> bool:
+        if not self.path:
+            return False
+        if self.project_path:
+            start = self.project_path
+        else:
+            start = os.path.splitext(self.path)[0] + PROJECT_EXT
+        p, _ = QFileDialog.getSaveFileName(self, "Save Project", start, PROJECT_FILTER)
+        if not p:
+            return False
+        if not is_project_path(p):
+            p += PROJECT_EXT
+        if not self.project_path:
+            self.project_output = self.settings_out_base()
+        if not self._write_project(os.path.abspath(p)):
+            return False
+        self._add_recent(self.project_path)
+        return True
+
+    def _write_project(self, path) -> bool:
+        project = Project(step=self.path, settings=self.settings, output=self.project_output)
+        try:
+            project.save(path)
+        except OSError as e:
+            QMessageBox.warning(self, "Tabsmith", f"Could not save the project:\n{e}")
+            return False
+        self.project_path = path
+        self.qs.setValue("lastdir", os.path.dirname(path))
+        self._set_clean()
+        self._status(f"Saved {os.path.basename(path)}")
+        return True
 
     def _load(self):
         self._busy = True
@@ -392,7 +525,7 @@ class MainWindow(QMainWindow):
         self.requestLoad.emit(self.path)
 
     def reload(self):
-        if self.path:
+        if self.path and os.path.exists(self.path):
             self._load()
 
     def _sig(self):
@@ -463,20 +596,20 @@ class MainWindow(QMainWindow):
 
     # drag & drop
     def dragEnterEvent(self, e):
-        if any(u.toLocalFile().lower().endswith((".step", ".stp")) for u in e.mimeData().urls()):
+        if any(u.toLocalFile().lower().endswith(OPENABLE) for u in e.mimeData().urls()):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
         for u in e.mimeData().urls():
             p = u.toLocalFile()
-            if p.lower().endswith((".step", ".stp")):
+            if p.lower().endswith(OPENABLE):
                 self.open_file(p)
                 break
 
     # ------------------------------------------------------------------ running
     def _settings_changed(self):
         self.panel.apply(self.settings)
-        self._save_sidecar()
+        self._settings_edited()
         self._queue_run()
 
     def _queue_run(self):
@@ -545,6 +678,8 @@ class MainWindow(QMainWindow):
         for a in (self.act_export, self.act_export_as, self.act_reveal, self.act_fit, self.act_reset):
             a.setEnabled(has)
         self.act_reload.setEnabled(bool(self.path))
+        self.act_save.setEnabled(bool(self.path))
+        self.act_save_as.setEnabled(bool(self.path))
 
     def _status(self, msg):
         self.status_label.setText(msg)
@@ -604,7 +739,7 @@ class MainWindow(QMainWindow):
         else:
             return
         self.settings.part_overrides[name] = po
-        self._save_sidecar()
+        self._settings_edited()
         self._queue_run()
 
     def _fill_joints(self):
@@ -665,7 +800,7 @@ class MainWindow(QMainWindow):
     def _joint_kind(self, key, kind):
         self._ov(key).kind = kind
         self._ov(key).count = 0
-        self._save_sidecar()
+        self._settings_edited()
         self._queue_run()
 
     def _joint_item_changed(self, item):
@@ -678,7 +813,7 @@ class MainWindow(QMainWindow):
             self._ov(key).flip = item.checkState() == Qt.Checked
         else:
             return
-        self._save_sidecar()
+        self._settings_edited()
         self._queue_run()
 
     def _joint_selected(self):
@@ -735,6 +870,8 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ export
     def _out_base(self):
+        if self.project_path:
+            return self.project_output or os.path.splitext(self.path)[0] + "_cut"
         saved = self.settings_out_base()
         if saved:
             return saved
@@ -757,7 +894,12 @@ class MainWindow(QMainWindow):
                                            "SVG (*.svg);;DXF (*.dxf)")
         if p:
             base = os.path.splitext(p)[0]
-            self.qs.setValue(f"out/{self.path}", base)
+            if self.project_path:
+                if base != self.project_output:
+                    self.project_output = base
+                    self._mark_dirty()
+            else:
+                self.qs.setValue(f"out/{self.path}", base)
             self._write(base)
 
     def _write(self, base):
@@ -771,7 +913,7 @@ class MainWindow(QMainWindow):
         self._status(f"Exported {names}")
 
     def reveal(self):
-        files = getattr(self, "_last_export", None)
+        files = self._last_export
         target = files[0] if files else self.path
         if not target:
             return
@@ -781,8 +923,13 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(target)))
 
     # ------------------------------------------------------------------ misc
-    def _save_sidecar(self):
+    def _settings_edited(self):
+        """Settings or overrides changed: an open project is marked as edited (saved with
+        Save Project), a plain STEP file's sidecar is saved right away."""
         if not self.path:
+            return
+        if self.project_path:
+            self._mark_dirty()
             return
         try:
             self.settings.save(sidecar_path(self.path))
@@ -798,13 +945,16 @@ class MainWindow(QMainWindow):
 
     def reset_overrides(self):
         self.settings.joint_overrides = {}
-        self._save_sidecar()
+        self._settings_edited()
         self._queue_run()
 
     def show_help(self):
         QMessageBox.information(self, "How to Model", HELP_TEXT)
 
     def closeEvent(self, e):
+        if not self._maybe_save():
+            e.ignore()
+            return
         self.thread.quit()
         self.thread.wait(3000)
         super().closeEvent(e)

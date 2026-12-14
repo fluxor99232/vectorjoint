@@ -50,7 +50,7 @@ def main(argv=None):
     w = MainWindow()
     app.window = w
     w.show()
-    files = [a for a in argv[1:] if a.lower().endswith((".step", ".stp")) and os.path.exists(a)]
+    files = [a for a in argv[1:] if a.lower().endswith((".tabsmith", ".step", ".stp")) and os.path.exists(a)]
     for p in files[:1] + app._pending[:1]:
         w.open_file(p)
         break

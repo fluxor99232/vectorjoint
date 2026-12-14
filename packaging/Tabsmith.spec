@@ -62,11 +62,23 @@ if sys.platform == "darwin":
             "NSRequiresAquaSystemAppearance": False,   # follow dark mode
             "LSApplicationCategoryType": "public.app-category.graphics-design",
             "CFBundleDocumentTypes": [{
+                "CFBundleTypeName": "Tabsmith Project",
+                "CFBundleTypeRole": "Editor",
+                "LSHandlerRank": "Owner",
+                "LSItemContentTypes": ["app.tabsmith.project"],
+                "CFBundleTypeExtensions": ["tabsmith"],
+            }, {
                 "CFBundleTypeName": "STEP 3D Model",
                 "CFBundleTypeRole": "Viewer",
                 "LSHandlerRank": "Alternate",
                 "LSItemContentTypes": ["org.iso.step", "public.data"],
                 "CFBundleTypeExtensions": ["step", "stp", "STEP", "STP"],
+            }],
+            "UTExportedTypeDeclarations": [{
+                "UTTypeIdentifier": "app.tabsmith.project",
+                "UTTypeDescription": "Tabsmith Project",
+                "UTTypeConformsTo": ["public.json", "public.data"],
+                "UTTypeTagSpecification": {"public.filename-extension": ["tabsmith"]},
             }],
             "UTImportedTypeDeclarations": [{
                 "UTTypeIdentifier": "org.iso.step",

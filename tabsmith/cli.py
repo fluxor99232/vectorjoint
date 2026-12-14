@@ -1,7 +1,9 @@
 """Command line: ``tabsmith design.step [-o out.svg] [--watch]``.
 
 Settings come from ``design.tabsmith.json`` next to the STEP file (written by
-the app), then command line options override them."""
+the app), then command line options override them. A Tabsmith project
+(``design.tabsmith``) can be given instead of the STEP file: its linked STEP
+file, settings and output path are used."""
 from __future__ import annotations
 
 import argparse
@@ -9,13 +11,14 @@ import os
 import sys
 import time
 
+from .project import Project, is_project_path
 from .settings import Settings, sidecar_path
 
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="tabsmith", description="Finger joints + flat layout from a STEP file")
-    ap.add_argument("step", help="STEP file (.step / .stp)")
-    ap.add_argument("-o", "--output", help="output base path (default: next to the STEP file)")
+    ap.add_argument("step", help="STEP file (.step / .stp) or Tabsmith project (.tabsmith)")
+    ap.add_argument("-o", "--output", help="output base path (default: the project's, or next to the STEP file)")
     ap.add_argument("-f", "--format", choices=["svg", "dxf", "both"])
     ap.add_argument("--finger", type=float, help="finger width in mm (0 = auto)")
     ap.add_argument("--kerf", type=float, help="compensate this kerf (mm) in Tabsmith instead of LightBurn")
@@ -23,15 +26,19 @@ def build_parser():
     ap.add_argument("--sheet", help="sheet size WxH in mm, e.g. 600x400 (H=0: unlimited)")
     ap.add_argument("--no-labels", action="store_true")
     ap.add_argument("--no-extend", action="store_true", help="don't extend butt joints")
-    ap.add_argument("--settings", help="settings JSON (default: the sidecar next to the STEP)")
+    ap.add_argument("--settings", help="settings JSON (default: the project's, or the sidecar next to the STEP)")
     ap.add_argument("--watch", action="store_true", help="re-export whenever the STEP file changes")
     ap.add_argument("-q", "--quiet", action="store_true")
     return ap
 
 
 def settings_from_args(a) -> Settings:
-    sp = a.settings or sidecar_path(a.step)
-    s = Settings.load(sp) if os.path.exists(sp) else Settings()
+    project = getattr(a, "project", None)
+    if a.settings or not project:
+        sp = a.settings or sidecar_path(a.step)
+        s = Settings.load(sp) if os.path.exists(sp) else Settings()
+    else:
+        s = project.settings
     if a.format:
         s.output_format = a.format
     if a.finger is not None:
@@ -53,7 +60,8 @@ def settings_from_args(a) -> Settings:
 def run_once(a) -> int:
     from .pipeline import process
     s = settings_from_args(a)
-    out = a.output or os.path.splitext(a.step)[0] + "_cut"
+    project = getattr(a, "project", None)
+    out = a.output or (project.out_base() if project else os.path.splitext(a.step)[0] + "_cut")
     t = time.time()
     pl, res, files = process(a.step, s, out)
     if not a.quiet:
@@ -73,6 +81,17 @@ def run_once(a) -> int:
 
 def main(argv=None) -> int:
     a = build_parser().parse_args(argv)
+    a.project = None
+    if is_project_path(a.step):
+        if not os.path.exists(a.step):
+            print(f"no such file: {a.step}", file=sys.stderr)
+            return 2
+        try:
+            a.project = Project.load(a.step)
+        except IOError as e:
+            print(e, file=sys.stderr)
+            return 2
+        a.step = a.project.step
     if not os.path.exists(a.step):
         print(f"no such file: {a.step}", file=sys.stderr)
         return 2

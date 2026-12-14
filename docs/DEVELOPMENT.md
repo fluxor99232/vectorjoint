@@ -132,6 +132,7 @@ depends on:
 | `text.py` | Label text as polylines from Qt font outlines (Helvetica). Creates an offscreen `QGuiApplication` when needed. |
 | `export.py` | SVG and DXF writers (§8). |
 | `settings.py` | `Settings` dataclass, per-joint/per-part overrides, sidecar JSON. |
+| `project.py` | `.tabsmith` project files: linked STEP path (relative, with an absolute fallback), `Settings`, output base. |
 | `cli.py` | Command line, including `--watch`. |
 | `app/` | PySide6 app: `mainwindow.py` (tables, actions, watch/auto-export, help), `viewer3d.py` (OpenGL 3.3 core viewer with painter overlay labels), `sheetview.py` (QGraphicsView of the sheets), `settingspanel.py`, `worker.py` (runs the pipeline on a QThread). |
 
@@ -278,6 +279,15 @@ handed to exactly one owner. The invariants in §2 follow from that.
 * **Files** are named `{stem}_cut[_{t}mm][_sheet{n}].{svg,dxf}`. Settings
   are saved next to the design as `{stem}.tabsmith.json`, so re-exports from
   Shapr3D keep every override.
+* **Projects** (`project.py`, `*.tabsmith`) are JSON:
+  `{"format": "tabsmith-project", "version": 1, "step", "step_absolute", "output", "settings"}`.
+  `step` and `output` are relative to the project file. Loading tries `step`,
+  then `step_absolute`, and leaves a missing STEP for the caller (the app
+  offers *Locate…*). A newer `version` is refused. In the app, an open project
+  replaces the sidecar: edits mark the window modified (`[*]` in the title) and
+  are written by Save Project, and the sidecar is left alone. With a plain STEP
+  open, the sidecar is still saved on every change. The CLI accepts a project
+  in place of the STEP file; its options still override the project.
 
 ## 9. Tests
 
@@ -304,6 +314,12 @@ Other tests cover:
 * naming, generic-name detection
 * split and pre-split joints (including *Flip*)
 * STEP file variants
+
+`tests/test_project.py` covers project files: round trip, relative paths when
+the folder moves, the absolute fallback, bad files, the CLI, and the app's
+save/open/unsaved-changes flow (offscreen, dialogs patched). `tests/conftest.py`
+creates one `QApplication` for the run, because `text.py` would otherwise
+create a bare `QGuiApplication` that widgets can't use.
 
 **Adding a case from a real file:**
 1. Measure its bodies (print `bbox` per solid).

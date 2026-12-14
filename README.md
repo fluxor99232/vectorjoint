@@ -35,7 +35,7 @@ your laser software.
 
 ## The app (macOS)
 
-* Open, or drop, a STEP file; Finder's **Open With** works too.
+* Open, or drop, a STEP file or a Tabsmith project; Finder's **Open With** works too.
 * **3D** view: orbit, pan, pinch-zoom, explode slider, click a part to find it
   on the sheets. Select a joint in the **Joints** list to highlight it.
 * **Sheets** view: exactly what will be exported.
@@ -49,6 +49,16 @@ your laser software.
   part names. Shapr3D calls every body "Body 01" unless you rename it, so
   Tabsmith names unnamed parts from their position: Bottom/Top/Shelf,
   Front/Back/Divider, Left/Right/Partition. Renamed bodies keep your names.
+* **Projects** (File ▸ **Save Project**, ⌘S): save a design as a `.tabsmith`
+  file and open it again later. A project links to the STEP file (it isn't
+  copied, so re-exports from Shapr3D and Watch File still work) and keeps all
+  settings, joint and part overrides, and where the cut files go. Use several
+  projects for one STEP file to keep variants, e.g. 3 mm plywood and 6 mm
+  acrylic. While a project is open, changes go into the project (the window
+  shows unsaved changes, and Tabsmith asks before you lose them) instead of
+  `design.tabsmith.json`. Keep the project in the same folder as the STEP file
+  (or below it), and the folder can be moved or shared as a whole; if the STEP
+  file can't be found, Tabsmith asks you to locate it.
 * **Issues** tab: anything that needs a look (parts that don't fit the sheet,
   joints that can't be assembled, non-90-degree joints, and so on).
 
@@ -87,6 +97,7 @@ This also works on Windows and Linux.
 tabsmith design.step                        # -> design_cut.svg
 tabsmith design.step -f both --sheet 750x460 --kerf 0.1
 tabsmith design.step --watch                # re-export whenever the file changes
+tabsmith design.tabsmith                    # a saved project: its STEP file, settings and output
 ```
 
 Inside the app bundle: `Tabsmith.app/Contents/MacOS/Tabsmith cli design.step --watch`.
@@ -138,6 +149,7 @@ tabsmith/
   layout.py     orientation, MaxRects nesting, label placement
   export.py     DXF (ezdxf) and SVG writers
   pipeline.py   staged pipeline with caching (layout changes don't redo the 3D work)
+  project.py    .tabsmith project files (linked STEP, settings, output path)
   cli.py        command line + watch mode
   app/          PySide6 app: OpenGL 3D view, sheet view, tables, settings
 tests/          sample models (also in examples/) and end-to-end validity tests
