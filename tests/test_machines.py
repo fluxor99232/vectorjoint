@@ -86,31 +86,37 @@ def test_mixed_materials_get_their_own_sheets(mixed, tmp_path):
             if a.sheet == b.sheet:
                 gap = max(b.x - (a.x + a.w), a.x - (b.x + b.w), b.y - (a.y + a.h), a.y - (b.y + b.h))
                 assert gap >= 8 - 1e-6
-    assert any("dogbone" in w for w in mixed.all_warnings())
+    assert not any("reliefs are off" in w for w in mixed.all_warnings())
 
     files = export_all(res.sheets, str(tmp_path / "box_cut"), s)
     names = sorted(os.path.basename(f) for f in files)
-    assert names == ["box_cut_cnc.dxf", "box_cut_laser.svg"]  # CNC exports DXF by default
+    assert len(names) == 2
+    assert names[0].startswith("box_cut_cnc_6mm_sheet1of1_1000x800mm_") and names[0].endswith("_tool8mm.dxf")
+    assert names[1].startswith("box_cut_laser_3mm_sheet1of1_750x460mm_") and names[1].endswith("parts.svg")
+
+    s.cnc.relief = "none"
+    mixed.run(s)
+    assert any("reliefs are off" in w for w in mixed.all_warnings())
 
 
-def test_one_machine_keeps_the_old_file_names(mixed, tmp_path):
+def test_one_machine_two_thicknesses(mixed, tmp_path):
     s = Settings()                                # both thicknesses on the laser
     res = mixed.run(s)
     assert {sh.process for sh in res.sheets} == {"laser"}
     names = sorted(os.path.basename(f) for f in export_all(res.sheets, str(tmp_path / "b"), s))
-    assert names == ["b_3mm.svg", "b_6mm.svg"]
+    assert [n[:20] for n in names] == ["b_laser_3mm_sheet1of", "b_laser_6mm_sheet1of"]
     assert not any("dogbone" in w for w in mixed.all_warnings())
 
 
 def test_machine_choice_does_not_rebuild_joints(mixed):
     s = Settings()
     mixed.run(s)
-    v = mixed.joint_version
+    v = mixed.joint_builds
     s.materials["6"] = "cnc"
     s.cnc.sheet_width = 2000
     s.laser.kerf_in = "tabsmith"
     mixed.run(s)
-    assert mixed.joint_version == v
+    assert mixed.joint_builds == v
 
 
 def test_cli_machine_options(tmp_path):
@@ -118,5 +124,6 @@ def test_cli_machine_options(tmp_path):
     p = str(tmp_path / "mixed.step")
     write_step(models.mixed_box(), p)
     assert main([p, "-q", "--cnc-above", "4", "--cnc-sheet", "1200x900", "--tool", "4"]) == 0
-    assert os.path.exists(tmp_path / "mixed_cut_cnc.dxf")
-    assert os.path.exists(tmp_path / "mixed_cut_laser.svg")
+    names = os.listdir(tmp_path)
+    assert any(n.startswith("mixed_cut_cnc_6mm_sheet1of1_1200x900mm_") and n.endswith("_tool4mm.dxf") for n in names)
+    assert any(n.startswith("mixed_cut_laser_3mm_") and n.endswith(".svg") for n in names)

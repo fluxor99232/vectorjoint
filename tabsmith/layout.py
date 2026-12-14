@@ -19,6 +19,7 @@ class Placed:
     h: float
     loops: list          # transformed loops (outer first)
     outer_count: int     # how many of loops are outer boundaries
+    uncut: list = field(default_factory=list)   # CNC: areas the tool can't reach (preview only)
     label_pos: tuple = (0.0, 0.0)
     label_size: float = 0.0
     label_angle: float = 0.0
@@ -75,13 +76,18 @@ def best_angle(part: Part2D) -> float:
     return best[1]
 
 
-def normalise(part: Part2D):
-    """Rotate to the best angle and move to the origin; returns (loops, n_outer, w, h)."""
+def normalise(part: Part2D, with_uncut=False):
+    """Rotate to the best angle and move to the origin; returns (loops, n_outer, w, h).
+    With ``with_uncut``, the part's unreachable areas (moved the same way) come last."""
     a = best_angle(part)
     outers = [part.outer] + part.extra_outers
-    loops = [transform_loop(lp, a, 0, 0) for lp in outers + part.holes]
+    uncut = list(getattr(part, "uncut", [])) if with_uncut else []
+    loops = [transform_loop(lp, a, 0, 0) for lp in outers + part.holes + uncut]
     x0, y0, x1, y1 = loops_bounds(loops[:len(outers)])
     loops = [transform_loop(lp, 0, -x0, -y0) for lp in loops]
+    if with_uncut:
+        n = len(loops) - len(uncut)
+        return loops[:n], len(outers), x1 - x0, y1 - y0, loops[n:]
     return loops, len(outers), x1 - x0, y1 - y0
 
 
@@ -149,8 +155,8 @@ def layout(parts: list[Part2D], settings) -> tuple[list[Sheet], list[str]]:
     for thick in sorted(groups):
         items = []
         for p in groups[thick]:
-            loops, n_outer, w, h = normalise(p)
-            items.append((p, loops, n_outer, w, h))
+            loops, n_outer, w, h, unc = normalise(p, with_uncut=True)
+            items.append((p, loops, n_outer, w, h, unc))
         items.sort(key=lambda it: -max(it[3], it[4]) * (it[3] + it[4]))
 
         W = settings.sheet_width
@@ -158,7 +164,7 @@ def layout(parts: list[Part2D], settings) -> tuple[list[Sheet], list[str]]:
         unlimited = settings.sheet_height <= 0
         inner_w, inner_h = W - 2 * mg + sp, H - 2 * mg + sp
         packers: list[tuple[Sheet, MaxRects]] = []
-        for p, loops, n_outer, w, h in items:
+        for p, loops, n_outer, w, h, unc in items:
             fits_any = (w + sp <= inner_w + 1e-9 and h + sp <= inner_h + 1e-9) or \
                        (settings.allow_rotation and h + sp <= inner_w + 1e-9 and w + sp <= inner_h + 1e-9)
             if not fits_any:
@@ -166,7 +172,8 @@ def layout(parts: list[Part2D], settings) -> tuple[list[Sheet], list[str]]:
                                 f"{W:g} x {settings.sheet_height:g} mm sheet")
                 sh = Sheet(len(sheets), thick, w + 2 * mg, h + 2 * mg)
                 sheets.append(sh)
-                sh.parts.append(Placed(p, sh.index, mg, mg, w, h, loops, n_outer))
+                sh.parts.append(Placed(p, sh.index, mg, mg, w, h, loops, n_outer,
+                                       [transform_loop(lp, 0, mg, mg) for lp in unc]))
                 continue
             placed = None
             for sh, pk in packers:
@@ -184,12 +191,14 @@ def layout(parts: list[Part2D], settings) -> tuple[list[Sheet], list[str]]:
             sh, (x, y, rot) = placed
             if rot:
                 lps = [transform_loop(lp, math.pi / 2, h, 0) for lp in loops]
+                unc = [transform_loop(lp, math.pi / 2, h, 0) for lp in unc]
                 pw, ph = h, w
             else:
                 lps, pw, ph = loops, w, h
             px, py = x + mg, y + mg
             lps = [transform_loop(lp, 0, px, py) for lp in lps]
-            sh.parts.append(Placed(p, sh.index, px, py, pw, ph, lps, n_outer))
+            unc = [transform_loop(lp, 0, px, py) for lp in unc]
+            sh.parts.append(Placed(p, sh.index, px, py, pw, ph, lps, n_outer, unc))
         if unlimited:
             for sh, _ in packers:
                 top = max((pl.y + pl.h for pl in sh.parts), default=0)
@@ -201,6 +210,7 @@ def layout(parts: list[Part2D], settings) -> tuple[list[Sheet], list[str]]:
             ny = sh.height - pl.y - pl.h
             dy = ny - pl.y
             pl.loops = [transform_loop(lp, 0, 0, dy) for lp in pl.loops]
+            pl.uncut = [transform_loop(lp, 0, 0, dy) for lp in pl.uncut]
             pl.y = ny
     # make sheet indices sequential per output
     for i, sh in enumerate(sheets):

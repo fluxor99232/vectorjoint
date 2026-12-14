@@ -50,6 +50,7 @@ class Part2D:
     extra_outers: list = field(default_factory=list)   # if the part fell apart
     warnings: list = field(default_factory=list)
     copy: int = 1
+    uncut: list = field(default_factory=list)          # CNC: loops of areas the tool can't reach
 
     def loops(self):
         yield self.outer
@@ -225,6 +226,26 @@ def _orient(loop: Loop, ccw: bool) -> Loop:
 def section_faces(plate: Plate, shape=None):
     """Faces of the plate's cross section at mid thickness, in the XY plane."""
     shape = plate.shape if shape is None else shape
+    cache = getattr(plate, "sections", None)
+    if cache is not None and id(shape) in cache and cache[id(shape)][0] is shape:
+        return list(cache[id(shape)][1])
+    fs = _section_faces(plate, shape)
+    remember_section(plate, shape, fs)
+    return fs
+
+
+def remember_section(plate: Plate, shape, fs):
+    """Cache the section of ``shape`` (the cache keeps the shape alive, so its id
+    stays unique; only the last few shapes are kept)."""
+    cache = getattr(plate, "sections", None)
+    if cache is None:
+        return
+    cache[id(shape)] = (shape, list(fs))
+    while len(cache) > 3:
+        del cache[next(iter(cache))]
+
+
+def _section_faces(plate: Plate, shape):
     n = plate.normal
     origin = n * plate.mid
     ydir = np.cross(n, plate.xdir)

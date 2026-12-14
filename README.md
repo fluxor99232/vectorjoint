@@ -31,7 +31,8 @@ your laser software.
 4. **Flattens, compensates kerf, nests, exports.** Outlines keep true arcs and
    circles (DXF LWPOLYLINE bulges / SVG arcs), optionally offset by half the kerf, packed
    onto sheets of your laser bed's size, and labelled with the part name on a
-   separate engrave layer (blue, versus red for cut).
+   separate engrave layer (blue, versus red for cut; colours are configurable).
+   On the CNC, inside corners get dogbone or T-bone reliefs.
 
 ## The app (macOS)
 
@@ -139,23 +140,47 @@ tune joints in the app and batch-export from a script.
 | Kerf: Compensate in Tabsmith | **Off** (default): parts are exported at their true size and LightBurn's Kerf Offset, stored with your material settings, does the rest. **On**: outlines are offset by half the kerf here; switch Kerf Offset off in LightBurn. |
 | Kerf by thickness | Used with *Compensate in Tabsmith*: kerf per material thickness, e.g. `3: 0.1, 6: 0.15`. *Other thicknesses* covers the rest. |
 | Sheet width / height | Your bed or stock size (default 750 × 460 mm). Height "Unlimited" makes one strip. |
-| Format | SVG, DXF or both; optionally one file per sheet. |
+| Format | SVG, DXF or both. Always one file per sheet. |
+| Sheet info text | Writes the sheet's description (machine, thickness, sheet n of N, size, parts) above the sheet on a separate `INFO` layer, for reference only. |
+| Colours | Colour of each layer (cut, part names, sheet outline, sheet info). Some laser and CAM software maps colours to operations. |
 | **CNC** | |
 | Tool diameter | End mill diameter (default 6 mm). Parts are never closer than this, whatever *Part spacing* says. Parts are exported at their true size: your CAM software offsets the tool path. |
 | Sheet width / height | Stock sheet size (default 2500 × 1250 mm). |
 | Part spacing / margin | Default 10 mm each. |
-| Format | DXF by default, without engraved names. |
+| Corner reliefs | **Dogbone** (default): a tool-sized circle on each inside corner's bisector. **T-bone**: the circle extends the longer wall, so that wall stays straight. **None**: corners stay rounded by the tool. |
+| Relief at | **Joint corners** (default): only corners of fingers, slots and notches. **All inside corners**: decorative cutouts too. |
+| Format | DXF by default, without engraved names. Outside cuts and inside cuts (holes, slots) are on separate layers `CUT_OUTSIDE` and `CUT_INSIDE`, each with its own colour. |
 
 Joint settings and *Thickness tolerance* are shared by both machines; layout
 and output settings exist once per machine.
 
-**Output files.** With both machines in use, file names get `_laser` / `_cnc`,
-e.g. `box_cut_laser.svg` and `box_cut_cnc.dxf`. A machine that cuts several
-thicknesses adds `_3mm`, `_6mm` and so on. With one machine, names are as before.
+**Output files.** One file per sheet, named so you can tell them apart without
+opening them:
 
-**CNC limits.** Tabsmith doesn't add dogbone corners yet, so inside corners of
-CNC-cut fingers and slots come out rounded by the tool radius and the joints
-won't close; the Issues tab says so.
+```
+box_laser_3mm_sheet1of2_750x460mm_5parts.svg
+box_cnc_18mm_sheet1of1_2500x1250mm_3parts_tool6mm.dxf
+box_laser_3mm_sheet1of1_750x460mm_4parts_kerf0.15mm.svg   (kerf compensated in Tabsmith)
+```
+
+i.e. design, machine, thickness, sheet n of N (per machine and thickness),
+sheet size, number of parts, and the tool or the kerf the outlines were made
+for. Before writing, Tabsmith deletes its own older files for the same design
+(exactly this naming pattern) so no stale sheet is left behind; other files are
+never touched.
+
+**CNC corners.** A round end mill can't cut a sharp inside corner, so on CNC
+materials Tabsmith cuts a relief into each inside corner of a joint (a
+*dogbone* or *T-bone*, see the CNC settings) and fingers and slots close fully.
+Edge cases:
+
+* A slot or notch narrower than the tool (a 3 mm slot for a 3 mm tab, cut with
+  a 6 mm tool) can't be cut at all. It gets no relief; the Sheets preview shows
+  the area the tool can't reach in orange, and the Issues tab says which joint
+  it is and the largest tool that would work (or cut that material on the laser).
+* A slot exactly as wide as the tool gets reliefs on both ends.
+* Arcs and round holes tighter than the tool are reported the same way.
+* If reliefs would cut a part in pieces, they are left out and the Issues tab says so.
 
 ## LightBurn
 
@@ -163,6 +188,10 @@ Import the SVG (or DXF): cuts are pure red and land on LightBurn layer 02, part
 names are pure blue and land on layer 01 (set it to Line at low power, or Fill,
 for engraving). Sizes are in millimetres, so nothing needs scaling. Apply your
 material preset to layer 02 and its Kerf Offset takes care of the fit.
+
+These are the default colours; change them under *Colours* in the Laser and CNC
+settings if your software expects others. The optional sheet info text and
+sheet outline are for reference: set those layers to Output off.
 
 ## Modelling tips
 

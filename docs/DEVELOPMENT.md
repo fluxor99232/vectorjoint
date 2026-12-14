@@ -102,8 +102,10 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests
 ## 4. Architecture
 
 ```
-STEP ──stepio──▶ NamedSolid[] ──plates──▶ Plate[] ──joints──▶ Plate.shape (with joints cut)
-                                                     │
+STEP ──stepio──▶ NamedSolid[] ──plates──▶ Plate[] ──joints──▶ Plate.jointed
+                                                                     │ reliefs (CNC only)
+                                                                     ▼
+                                                     ┌──────── Plate.shape
                      Part2D[] ◀──flatten─────────────┘
                         │
                         └──layout──▶ Sheet[] ──export──▶ SVG / DXF
@@ -116,8 +118,11 @@ depends on:
 * Changing the kerf, or which machine cuts a material, only re-flattens.
 * `MACHINE_KEYS` (`laser`, `cnc`, `materials`, `cnc_above`) never touch the
   joints. Inside each machine, `FLATTEN_KEYS` (kerf) re-flatten and
-  `OUTPUT_KEYS` only matter at export. **Every other setting re-runs the joint
-  stage.**
+  `OUTPUT_KEYS` only matter at export. `RELIEF_KEYS` (`relief`,
+  `relief_corners`, `tool_diameter`) re-run only the relief stage, and only
+  when some material is on the CNC. **Every other setting re-runs the joint
+  stage.** `Pipeline.joint_builds` counts joint-stage runs (tests use it);
+  `joint_version` changes whenever 3D shapes change (the 3D view's mesh cache).
 * **Machines.** `Settings.process_for(t)` picks `"laser"` or `"cnc"` per material
   thickness: `materials[material_key(t)]` if the user chose, else
   `t > cnc_above + thickness_tolerance`. Flattening applies kerf to laser
@@ -146,7 +151,8 @@ depends on:
 | `flatten.py` | Sections each plate at mid-thickness into 2D loops of lines and true arcs (`(x, y, bulge)`, like DXF LWPOLYLINE), with an optional kerf offset (`BRepOffsetAPI_MakeOffset`, arc joins). |
 | `layout.py` | Orients each part (minimum-area rectangle of its hull), packs parts with MaxRects (bottom-left), one sheet set per thickness. Places labels at the point of greatest clearance. |
 | `text.py` | Label text as polylines from Qt font outlines (Helvetica). Creates an offscreen `QGuiApplication` when needed. |
-| `export.py` | SVG and DXF writers (§8). |
+| `export.py` | SVG and DXF writers, file names, sheet captions (§8). |
+| `relief.py` | CNC corner reliefs (dogbone / T-bone) and the check for areas the tool can't reach (§8a). |
 | `settings.py` | `Settings` dataclass: shared joint settings, `laser: LaserSettings` and `cnc: CncSettings` (both `MachineSettings`), `materials` (thickness → machine), per-joint/per-part overrides, sidecar JSON. |
 | `project.py` | `.tabsmith` project files: linked STEP path (relative, with an absolute fallback), `Settings`, output base. |
 | `cli.py` | Command line, including `--watch`. |
@@ -295,24 +301,34 @@ handed to exactly one owner. The invariants in §2 follow from that.
 * **SVG arcs.** Flipping y and SVG's y-down screen cancel out, so a CCW arc
   (positive bulge) uses **sweep-flag 0**. `test_arcs_bulge_the_right_way`
   guards this. It was wrong once.
-* **Colours** are chosen to land on LightBurn's palette layers:
+* **Colours** default to LightBurn's palette layers and are configurable per
+  machine (`cut_color`, `engrave_color`, `outline_color`, `info_color`, and on
+  the CNC `inside_color`); `export.DEFAULT_COLORS` has the defaults:
 
   | Layer | Colour | LightBurn layer |
   |---|---|---|
-  | Cut | `#FF0000` | 02 |
-  | Engrave (part names) | `#0000FF` | 01 |
-  | Sheet outline (optional) | grey | must be set to Output off |
-* **DXF:** R2010, mm units, layers `CUT` (ACI 1), `ENGRAVE` (ACI 5) and `SHEET` (ACI 8).
+  | `CUT` (laser) / `CUT_OUTSIDE` (CNC) | `#FF0000` | 02 |
+  | `CUT_INSIDE` (CNC: holes, slots) | `#FF8000` | |
+  | `ENGRAVE` (part names) | `#0000FF` | 01 |
+  | `SHEET` outline (optional) | `#A0A0A0` | must be set to Output off |
+  | `INFO` sheet description (optional) | `#00A000` | must be set to Output off |
+* **DXF:** R2010, mm units. Layers get a true colour plus the nearest ACI
+  colour for older software; entities carry both too. Cut layers always exist,
+  even when empty. SVG uses `<g id="CUT">` etc. with the same names.
+* **Sheet info** (`sheet_info`): `export.sheet_caption`, the same text as the
+  preview caption, written above the sheet (y > sheet height) on `INFO`.
 * **Kerf.** With `kerf_in = "lightburn"` (default) nothing is offset. With
   `"tabsmith"`, outlines are offset by half the kerf from
   `kerf_table` (e.g. `"3: 0.1, 6: 0.15"`), falling back to `kerf`.
-* **Files** are named `{stem}_cut[_{t}mm][_sheet{n}].{svg,dxf}`. Settings
-  are saved next to the design as `{stem}.tabsmith.json`, so re-exports from
-  Shapr3D keep every override.
-* **Machines.** `export_all` groups sheets by machine, then thickness, and
-  uses that machine's output settings. Names get `_laser`/`_cnc` only when
-  both machines are used, and `_{t}mm` when one machine cuts several
-  thicknesses, so single-machine designs keep their old names.
+* **Files:** always one per sheet, named by `export.sheet_file_stem`:
+  `{stem}_{laser|cnc}_{t}mm_sheet{n}of{N}_{W}x{H}mm_{k}parts[_kerf{k}mm|_tool{d}mm]`.
+  Sheets are numbered per machine and thickness (`sheet_numbers`), the same
+  numbers as in the preview and the Sheets tab. `export_all` first deletes
+  files matching exactly this pattern for the same stem (`_old_exports`), so a
+  design that shrinks from 3 sheets to 2 leaves no stale sheet 3; older-style
+  names are left alone. Settings are saved next to the design as
+  `{stem}.tabsmith.json`, so re-exports from Shapr3D keep every override.
+* **Machines.** `export_all` uses each sheet's machine's output settings.
 * **Export destination.** Per STEP file in QSettings (`out/<step path>`), or in
   the project (`output`). Shown and changed in the panel's *Export to*.
 * **Projects** (`project.py`, `*.tabsmith`) are JSON:
@@ -354,6 +370,8 @@ Other tests cover:
 `tests/test_machines.py` covers laser/CNC: threshold and per-material choice, kerf only on
 the laser, older files, per-machine sheets and spacing, file names, cache keys, CLI.
 `tests/test_app.py` drives the app offscreen: Materials tab, Settings…, Export to.
+`tests/test_export.py` covers file names, stale-file cleanup, layers and colours;
+`tests/test_relief.py` the corner reliefs and reach check.
 `tests/test_project.py` covers project files: round trip, relative paths when
 the folder moves, the absolute fallback, bad files, the CLI, and the app's
 save/open/unsaved-changes flow (offscreen, dialogs patched). `tests/conftest.py`
@@ -395,14 +413,49 @@ Don't commit user exports.
 * **Distribution.** Giving the app to other people needs a Developer ID
   signature and notarization (not set up).
 
+## 8a. CNC corner reliefs (`relief.py`)
+
+* **Where.** The relief stage runs after the joints, for plates whose material
+  is on the CNC, starting from `Plate.jointed` each time. Corners are found in
+  the plate's mid-thickness section, where loops are oriented with material on
+  the left: an inside corner is a right turn of more than `MIN_TURN` (15°).
+  Tangents at arcs are used for corners next to arcs; arcs get no relief.
+* **Which.** `relief_corners = "joints"` (default) keeps corners within
+  `0.3 mm + clearance` of a joint or 3-way corner region (`_point_near`, bbox
+  first, then an exact distance). `"all"` takes every inside corner.
+* **Shape.** Dogbone: circle of the tool radius centred one radius into the
+  air along the corner's bisector, so it passes through the corner. T-bone:
+  centred one radius along the normal of the *longer* edge, so the longer wall
+  stays straight.
+* **Narrow slots.** A straight edge between two inside corners that is shorter
+  than the tool (1 % tolerance, so a slot exactly as wide as the tool still
+  counts) means the tool can't enter at all: no relief there, a note in the
+  Issues tab.
+* **Cutting.** Plain plates (section area × thickness equals the volume) are
+  cut in 2D and re-extruded, about 5× faster than a 3D boolean; others get
+  through-cylinders in 3D. Each circle is a separate boolean tool: overlapping
+  circles inside one compound confused OCC. Slivers under 0.5 % of the volume
+  are dropped; if the reliefs would split the part, they are left out with a
+  note. `flatten.section_faces` caches per shape (`Plate.sections`), and the
+  2D path seeds that cache.
+* **Reach check.** At flatten, `unreachable` does a morphological closing of the
+  section with positive offsets only (robust in OCC): grow the part by r; the
+  rest of a box is where the tool's centre can go; grow that by r; whatever
+  air is left (larger than `0.25 r²`) the tool never touches. r is taken 1 %
+  small so a slot exactly as wide as the tool passes. Those
+  areas go to `Part2D.uncut` (orange in the Sheets preview) and, up to five
+  per part, into the Issues tab via `describe_unreachable`, which names the
+  joint and the largest tool that would fit.
+* **Tests:** `tests/test_relief.py`, including the 3 mm slot / 6 mm tool case.
+
 ## 11. Ideas and open items
 
 Ordered by likely value to the user:
 
-1. **CNC joints.** Dogbone (or T-bone) relief in inside corners of fingers,
-   slots and halvings for CNC materials, sized from `CncSettings.tool_diameter`.
-   Until then the Issues tab warns. Other CNC-only ideas: tabs/bridges to hold
-   parts, pocketing for halvings, separate inside/outside cut layers.
+1. **More CNC.** Done: dogbone / T-bone reliefs (§8a), separate inside/outside
+   cut layers. Next: joints that use pockets instead of cutting through,
+   tabs/bridges to hold parts, rounded tab corners (fillets on the tab
+   instead of reliefs in the slot).
 2. **Real-world fit tuning.** After the first cuts:
    * check `clearance` and kerf against real parts
    * consider a test-fit generator: a small coupon with several clearances

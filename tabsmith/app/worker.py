@@ -5,6 +5,7 @@ import traceback
 
 from PySide6.QtCore import QObject, Signal, Slot
 
+from ..export import sheet_numbers
 from ..layout import normalise, sheet_usage
 from ..mesh import tessellate
 from ..pipeline import Pipeline
@@ -61,6 +62,7 @@ class Worker(QObject):
                 m = materials.get(material_key(sh.thickness))
                 if m:
                     m["sheets"] += 1
+            nums = sheet_numbers(res.sheets)
             payload = {
                 "materials": sorted(materials.values(), key=lambda m: m["thickness"]),
                 "path": res.path,
@@ -76,7 +78,8 @@ class Worker(QObject):
                 "sheets": res.sheets,
                 "sheet_info": [{"index": sh.index, "process": sh.process, "thickness": sh.thickness,
                                 "width": sh.width, "height": sh.height, "parts": len(sh.parts),
-                                "used": sheet_usage(sh)} for sh in res.sheets],
+                                "used": sheet_usage(sh), "n": nums[sh.index][0], "total": nums[sh.index][1]}
+                               for sh in res.sheets],
                 "warnings": self.pipeline.all_warnings(),
                 "settings": settings_dict,
             }

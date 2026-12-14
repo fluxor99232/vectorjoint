@@ -166,6 +166,8 @@ def cut_many(shape, tools: list):
     op.SetArguments(_list([shape]))
     op.SetTools(_list(tools))
     op.SetFuzzyValue(1e-5)
+    op.SetRunParallel(True)
+    op.SetUseOBB(True)
     op.Build()
     if not op.IsDone():
         raise RuntimeError("boolean cut failed")

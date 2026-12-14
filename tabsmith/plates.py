@@ -32,6 +32,7 @@ class Plate:
     warnings: list = field(default_factory=list)
     extended: object = None    # solid after butt extension (before joints)
     split_from: int = -1       # set on the halves of a plate that a split joint cut in two
+    sections: dict = field(default_factory=dict, repr=False, compare=False)   # section_faces cache
 
     @property
     def bottom(self) -> float:

@@ -7,7 +7,8 @@ on Settings.cnc."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from ..settings import Settings
@@ -55,6 +56,36 @@ class ChoiceCheckBox(QCheckBox):
         self.setChecked(v == self.on)
 
 
+class ColorButton(QPushButton):
+    """A colour swatch with its hex code; click to pick another colour."""
+    valueChanged = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self._value = "#000000"
+        self.clicked.connect(self._pick)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def value(self):
+        return self._value
+
+    def setValue(self, v):
+        c = QColor(v)
+        if not c.isValid():
+            return
+        self._value = c.name()
+        text = "#ffffff" if c.lightness() < 140 else "#000000"
+        self.setText(self._value.upper())
+        self.setStyleSheet(f"QPushButton {{ background: {self._value}; color: {text}; border: 1px solid #888; "
+                           f"border-radius: 4px; padding: 3px; font-family: Menlo, monospace; }}")
+
+    def _pick(self):
+        c = QColorDialog.getColor(QColor(self._value), self, "Layer Colour")
+        if c.isValid() and c.name() != self._value:
+            self.setValue(c.name())
+            self.valueChanged.emit(self._value)
+
+
 def _combo(items):
     w = QComboBox()
     for data, text in items:
@@ -99,12 +130,28 @@ def _layout(m, bed):
 
 def _output(m):
     return ("Output", [
-        (f"{m}.output_format", "Format", lambda: _combo([("svg", "SVG"), ("dxf", "DXF"), ("both", "SVG + DXF")]), ""),
-        (f"{m}.labels", "", lambda: QCheckBox("Engrave part names"), "Blue engrave layer with each part's name."),
+        (f"{m}.output_format", "Format", lambda: _combo([("svg", "SVG"), ("dxf", "DXF"), ("both", "SVG + DXF")]),
+         "One file per sheet. Names say what's on it, e.g. box_cut_laser_3mm_sheet1of2_750x460mm_5parts.svg"),
+        (f"{m}.labels", "", lambda: QCheckBox("Engrave part names"), "Engrave layer with each part's name."),
         (f"{m}.label_height", "Label height", lambda: _dspin(1, 50, 0.5, 1), ""),
         (f"{m}.draw_sheet_outline", "", lambda: QCheckBox("Draw sheet outline"),
-         "Grey outline layer. In LightBurn or your CAM software, make sure it isn't cut."),
-        (f"{m}.file_per_sheet", "", lambda: QCheckBox("One file per sheet"), ""),
+         "Sheet outline layer. In LightBurn or your CAM software, make sure it isn't cut."),
+        (f"{m}.sheet_info", "", lambda: QCheckBox("Sheet info text"),
+         "A line above each sheet saying what it is (machine, material, sheet number, size, parts), "
+         "on its own INFO layer. For reference only: it lies outside the sheet. Don't cut or engrave it."),
+    ])
+
+
+def _colors(m):
+    cuts = [(f"{m}.cut_color", "Outside cuts" if m == "cnc" else "Cuts", ColorButton,
+             "Layer CUT_OUTSIDE: part outlines." if m == "cnc" else "Layer CUT: all cut lines.")]
+    if m == "cnc":
+        cuts.append((f"{m}.inside_color", "Inside cuts", ColorButton,
+                     "Layer CUT_INSIDE: holes and slots, which CAM software cuts on the inside of the line."))
+    return ("Colours", cuts + [
+        (f"{m}.engrave_color", "Part names", ColorButton, "Layer ENGRAVE."),
+        (f"{m}.outline_color", "Sheet outline", ColorButton, "Layer SHEET."),
+        (f"{m}.info_color", "Sheet info", ColorButton, "Layer INFO."),
     ])
 
 
@@ -121,6 +168,7 @@ LASER = [
     ]),
     _layout("laser", "Laser bed or sheet"),
     _output("laser"),
+    _colors("laser"),
 ]
 
 CNC = [
@@ -128,9 +176,21 @@ CNC = [
         ("cnc.tool_diameter", "Tool diameter", lambda: _dspin(0.1, 50, 0.5, 3),
          "End mill diameter. Parts are spaced at least this far apart so the tool fits between "
          "them. Parts are exported at their true size: let your CAM software offset the tool path."),
+        ("cnc.relief", "Corner reliefs", lambda: _combo([("dogbone", "Dogbone"), ("tbone", "T-bone"),
+                                                        ("none", "None")]),
+         "A round tool can't cut sharp inside corners, so fingers and tabs wouldn't seat. A relief "
+         "removes a circle of the tool's size at each inside corner.\n"
+         "Dogbone: diagonally into the corner.\n"
+         "T-bone: along the shorter edge, so the longer wall stays straight.\n"
+         "Slots narrower than the tool can't be cut at all: they're marked orange and listed in Issues."),
+        ("cnc.relief_corners", "Relief at", lambda: _combo([("joints", "Joint corners"),
+                                                           ("all", "All inside corners")]),
+         "Joint corners: only where parts fit together; other cutouts keep rounded corners.\n"
+         "All inside corners: every sharp inside corner, e.g. for square cutouts."),
     ]),
     _layout("cnc", "Stock sheet"),
     _output("cnc"),
+    _colors("cnc"),
 ]
 
 
@@ -243,7 +303,9 @@ class SettingsPanel(QScrollArea):
         self.tabs.setCurrentIndex(1 if process == "cnc" else 0)
 
     def _connect(self, w):
-        if isinstance(w, QCheckBox):
+        if isinstance(w, ColorButton):
+            w.valueChanged.connect(self._emit)
+        elif isinstance(w, QCheckBox):
             w.toggled.connect(self._emit)
         elif isinstance(w, QLineEdit):
             w.editingFinished.connect(self._emit)
@@ -269,7 +331,9 @@ class SettingsPanel(QScrollArea):
         try:
             for attr, w in self.widgets.items():
                 v = get_attr(s, attr)
-                if isinstance(w, ChoiceCheckBox):
+                if isinstance(w, ColorButton):
+                    w.setValue(v)
+                elif isinstance(w, ChoiceCheckBox):
                     w.set_value(v)
                 elif isinstance(w, QCheckBox):
                     w.setChecked(bool(v))
@@ -286,7 +350,9 @@ class SettingsPanel(QScrollArea):
 
     def apply(self, s: Settings):
         for attr, w in self.widgets.items():
-            if isinstance(w, ChoiceCheckBox):
+            if isinstance(w, ColorButton):
+                v = w.value()
+            elif isinstance(w, ChoiceCheckBox):
                 v = w.value()
             elif isinstance(w, QCheckBox):
                 v = w.isChecked()

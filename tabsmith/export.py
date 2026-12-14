@@ -1,20 +1,44 @@
-"""DXF and SVG writers. Cut lines are red on layer CUT, labels blue on ENGRAVE."""
+"""DXF and SVG writers: one file per sheet.
+
+Layers (DXF layer names, SVG group ids), each with a colour from the machine's
+settings so laser and CAM software can map them:
+
+* ``CUT``: every outline (laser). The CNC router splits it into ``CUT_OUTSIDE``
+  (part outlines) and ``CUT_INSIDE`` (holes and slots), which CAM software
+  cuts on different sides of the line.
+* ``ENGRAVE``: part names, if labels are on.
+* ``SHEET``: the sheet outline, if on.
+* ``INFO``: a line of text above the sheet saying what it is, if on. For
+  reference only; it lies outside the sheet.
+"""
 from __future__ import annotations
 
 import math
 import os
+import re
 
-from .flatten import arc_points
-from .layout import Sheet
+from .layout import Sheet, sheet_usage
+from .settings import PROCESS_NAMES
 from .text import text_polylines
 
-CUT_RGB = (255, 0, 0)
-ENGRAVE_RGB = (0, 0, 255)
-SHEET_RGB = (160, 160, 160)
+DEFAULT_COLORS = {"cut_color": "#ff0000", "engrave_color": "#0000ff",
+                  "outline_color": "#a0a0a0", "info_color": "#00a000", "inside_color": "#ff8000"}
+
+
+def _color(settings, name):
+    c = getattr(settings, name, None) or DEFAULT_COLORS.get(name) or getattr(settings, "cut_color", "#ff0000")
+    c = c.strip()
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+        c = DEFAULT_COLORS.get(name, "#ff0000")
+    return c.lower()
+
+
+def _rgb(hexcolor):
+    return tuple(int(hexcolor[i:i + 2], 16) for i in (1, 3, 5))
 
 
 def _label_polys(pl, settings):
-    if not settings.labels or pl.label_size <= 0:
+    if not getattr(settings, "labels", False) or pl.label_size <= 0:
         return []
     return text_polylines(pl.part.name, pl.label_size, *pl.label_pos, angle=pl.label_angle)
 
@@ -28,36 +52,131 @@ def _is_circle(loop):
     return None
 
 
+def _cut_layers(sh, settings):
+    """[(layer name, colour, loops)] for a sheet's cut lines."""
+    if getattr(sh, "process", "laser") != "cnc":
+        return [("CUT", _color(settings, "cut_color"), [lp for pl in sh.parts for lp in pl.loops])]
+    outer, inner = [], []
+    for pl in sh.parts:
+        outer += pl.loops[:pl.outer_count]
+        inner += pl.loops[pl.outer_count:]
+    return [("CUT_OUTSIDE", _color(settings, "cut_color"), outer),
+            ("CUT_INSIDE", _color(settings, "inside_color"), inner)]
+
+
+# ---------------------------------------------------------------------------
+# sheet numbering and descriptions
+
+def sheet_numbers(sheets) -> dict:
+    """sheet.index -> (n, N): numbered per machine and material thickness."""
+    groups: dict = {}
+    for sh in sheets:
+        groups.setdefault((getattr(sh, "process", "laser"), sh.thickness), []).append(sh)
+    out = {}
+    for group in groups.values():
+        for n, sh in enumerate(group, 1):
+            out[sh.index] = (n, len(group))
+    return out
+
+
+def sheet_caption(sh, n, total) -> str:
+    """'Laser · 3 mm · sheet 1 of 2 · 750 × 460 mm · 5 parts · 42 % used'"""
+    return (f"{PROCESS_NAMES.get(getattr(sh, 'process', 'laser'), '')} · {sh.thickness:g} mm · "
+            f"sheet {n} of {total} · {sh.width:.0f} × {sh.height:.0f} mm · "
+            f"{len(sh.parts)} part{'s' if len(sh.parts) != 1 else ''} · {sheet_usage(sh) * 100:.0f} % used")
+
+
+def _num(v) -> str:
+    return f"{v:.3f}".rstrip("0").rstrip(".")
+
+
+def sheet_file_stem(sh, n, total, base: str, settings) -> str:
+    """base_laser_3mm_sheet1of2_750x460mm_5parts[_kerf0.1mm | _tool6mm]"""
+    proc = getattr(sh, "process", "laser")
+    stem = (f"{base}_{proc}_{_num(sh.thickness)}mm_sheet{n}of{total}_"
+            f"{sh.width:.0f}x{sh.height:.0f}mm_{len(sh.parts)}part{'s' if len(sh.parts) != 1 else ''}")
+    if proc == "cnc":
+        tool = getattr(getattr(settings, "cnc", None), "tool_diameter", 0)
+        if tool:
+            stem += f"_tool{_num(tool)}mm"
+    elif hasattr(settings, "kerf_for"):
+        k = settings.kerf_for(sh.thickness)
+        if k > 0:
+            stem += f"_kerf{_num(k)}mm"
+    return stem
+
+
+def _old_exports(base: str) -> list[str]:
+    """Files an earlier export to the same base wrote (exactly our naming pattern)."""
+    folder = os.path.dirname(base) or "."
+    pat = re.compile(re.escape(os.path.basename(base)) +
+                     r"_(laser|cnc)_[0-9.]+mm_sheet\d+of\d+_\d+x\d+mm_\d+parts?(_kerf[0-9.]+mm|_tool[0-9.]+mm)?"
+                     r"\.(svg|dxf)$")
+    try:
+        return [os.path.join(folder, f) for f in os.listdir(folder) if pat.fullmatch(f)]
+    except OSError:
+        return []
+
+
 # ---------------------------------------------------------------------------
 
-def write_dxf(sheets: list[Sheet], path: str, settings, gap: float = 20.0):
+def _info_height(sh):
+    return max(4.0, min(sh.width, 600) / 75)
+
+
+def write_dxf(sheets: list[Sheet], path: str, settings, gap: float = 20.0, infos=None):
     import ezdxf
+    from ezdxf import colors as dxfcolors
     from ezdxf import units
 
     doc = ezdxf.new("R2010", setup=True)
     doc.units = units.MM
     doc.header["$MEASUREMENT"] = 1
-    doc.layers.add("CUT", color=1)
-    doc.layers.add("ENGRAVE", color=5)
-    doc.layers.add("SHEET", color=8)
     msp = doc.modelspace()
+    layers = {}
+
+    def layer(name, hexcolor):
+        if name not in layers:
+            rgb = _rgb(hexcolor)
+            ly = doc.layers.add(name, color=_nearest_aci(rgb, dxfcolors))
+            ly.rgb = rgb
+            layers[name] = {"layer": name, "color": ly.color, "true_color": dxfcolors.rgb2int(rgb)}
+        return dict(layers[name])
+
     ox = 0.0
     for sh in sheets:
-        if settings.draw_sheet_outline:
+        if getattr(settings, "draw_sheet_outline", False):
             msp.add_lwpolyline([(ox, 0), (ox + sh.width, 0), (ox + sh.width, sh.height), (ox, sh.height)],
-                               close=True, dxfattribs={"layer": "SHEET"})
-        for pl in sh.parts:
-            for lp in pl.loops:
+                               close=True, dxfattribs=layer("SHEET", _color(settings, "outline_color")))
+        for name, col, loops in _cut_layers(sh, settings):
+            layer(name, col)        # cut layers always exist, so CAM templates find them
+            for lp in loops:
                 c = _is_circle(lp)
                 if c:
-                    msp.add_circle((c[0] + ox, c[1]), c[2], dxfattribs={"layer": "CUT"})
+                    msp.add_circle((c[0] + ox, c[1]), c[2], dxfattribs=layer(name, col))
                     continue
                 msp.add_lwpolyline([(x + ox, y, 0, 0, b) for x, y, b in lp], format="xyseb", close=True,
-                                   dxfattribs={"layer": "CUT"})
+                                   dxfattribs=layer(name, col))
+        for pl in sh.parts:
             for poly in _label_polys(pl, settings):
-                msp.add_lwpolyline([(x + ox, y) for x, y in poly], close=True, dxfattribs={"layer": "ENGRAVE"})
+                msp.add_lwpolyline([(x + ox, y) for x, y in poly], close=True,
+                                   dxfattribs=layer("ENGRAVE", _color(settings, "engrave_color")))
+        if infos and sh.index in infos:
+            h = _info_height(sh)
+            msp.add_text(infos[sh.index], height=h,
+                         dxfattribs=layer("INFO", _color(settings, "info_color"))).set_placement((ox, sh.height + h))
         ox += sh.width + gap
     doc.saveas(path)
+
+
+def _nearest_aci(rgb, dxfcolors):
+    best, best_d = 7, float("inf")
+    for aci in range(1, 256):
+        r, g, b = dxfcolors.aci2rgb(aci)
+        d = (r - rgb[0]) ** 2 + (g - rgb[1]) ** 2 + (b - rgb[2]) ** 2
+        if d < best_d:
+            best, best_d = aci, d
+    return best
 
 
 # ---------------------------------------------------------------------------
@@ -93,37 +212,47 @@ def _svg_loop(lp, H, ox=0.0):
     return "".join(d)
 
 
-def sheet_svg(sheets: list[Sheet], settings, gap: float = 20.0) -> str:
+def sheet_svg(sheets: list[Sheet], settings, gap: float = 20.0, infos=None) -> str:
     total_w = sum(s.width for s in sheets) + gap * max(0, len(sheets) - 1)
-    H = max((s.height for s in sheets), default=0)
-    rgb = lambda c: "#%02X%02X%02X" % c
+    H0 = max((s.height for s in sheets), default=0)
+    pad = max((_info_height(s) * 2 for s in sheets if infos and s.index in infos), default=0)
+    H = H0 + pad          # y of the bottom edge in SVG coordinates; info text sits in the pad on top
     out = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{_f(total_w)}mm" height="{_f(H)}mm" '
         f'viewBox="0 0 {_f(total_w)} {_f(H)}">',
-        "<!-- generated by Tabsmith; units: mm; red = cut, blue = engrave -->",
+        "<!-- generated by Tabsmith; units: mm -->",
     ]
     ox = 0.0
     for sh in sheets:
-        out.append(f'<g id="sheet{sh.index + 1}" data-thickness="{sh.thickness:g}">')
-        if settings.draw_sheet_outline:
-            out.append(f'<rect x="{_f(ox)}" y="{_f(H - sh.height)}" width="{_f(sh.width)}" '
-                       f'height="{_f(sh.height)}" fill="none" stroke="{rgb(SHEET_RGB)}" stroke-width="0.1"/>')
-        cut, eng = [], []
+        out.append(f'<g id="sheet{sh.index + 1}" data-thickness="{sh.thickness:g}" '
+                   f'data-machine="{getattr(sh, "process", "laser")}">')
+        if getattr(settings, "draw_sheet_outline", False):
+            out.append(f'<g id="SHEET"><rect x="{_f(ox)}" y="{_f(H - sh.height)}" width="{_f(sh.width)}" '
+                       f'height="{_f(sh.height)}" fill="none" stroke="{_color(settings, "outline_color")}" '
+                       f'stroke-width="0.1"/></g>')
+        for name, col, loops in _cut_layers(sh, settings):
+            if not loops:
+                continue
+            out.append(f'<g id="{name}" fill="none" stroke="{col}" stroke-width="0.1">')
+            out.extend(f'<path d="{_svg_loop(lp, H, ox)}"/>' for lp in loops)
+            out.append("</g>")
+        eng = []
         for pl in sh.parts:
-            for lp in pl.loops:
-                cut.append(f'<path d="{_svg_loop(lp, H, ox)}"/>')
             polys = _label_polys(pl, settings)
             if polys:
                 d = "".join("M" + "L".join(f"{_f(x + ox)},{_f(H - y)}" for x, y in p) + "Z" for p in polys)
                 eng.append(f'<path d="{d}"><title>{_esc(pl.part.name)}</title></path>')
-        out.append(f'<g id="cut{sh.index + 1}" fill="none" stroke="{rgb(CUT_RGB)}" stroke-width="0.1">')
-        out.extend(cut)
-        out.append("</g>")
         if eng:
-            out.append(f'<g id="engrave{sh.index + 1}" fill="none" stroke="{rgb(ENGRAVE_RGB)}" stroke-width="0.1">')
+            out.append(f'<g id="ENGRAVE" fill="none" stroke="{_color(settings, "engrave_color")}" '
+                       f'stroke-width="0.1">')
             out.extend(eng)
             out.append("</g>")
+        if infos and sh.index in infos:
+            h = _info_height(sh)
+            out.append(f'<g id="INFO"><text x="{_f(ox)}" y="{_f(H - sh.height - h)}" font-family="Helvetica, Arial" '
+                       f'font-size="{_f(h)}" fill="{_color(settings, "info_color")}">{_esc(infos[sh.index])}'
+                       f'</text></g>')
         out.append("</g>")
         ox += sh.width + gap
     out.append("</svg>")
@@ -134,39 +263,36 @@ def _esc(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def write_svg(sheets, path, settings):
+def write_svg(sheets, path, settings, infos=None):
     with open(path, "w", encoding="utf-8") as f:
-        f.write(sheet_svg(sheets, settings))
+        f.write(sheet_svg(sheets, settings, infos=infos))
 
 
 # ---------------------------------------------------------------------------
 
 def export_all(sheets: list[Sheet], base_path: str, settings) -> list[str]:
-    """Write output files; returns the paths written.
+    """Write one file per sheet (per format); returns the paths written.
 
-    One file per machine and material thickness (all its sheets side by side),
-    or one file per sheet when the machine's ``file_per_sheet`` is on. Each
-    machine uses its own output settings. Names get ``_laser``/``_cnc`` when
-    both machines are used, and ``_{t}mm`` when a machine cuts several
-    thicknesses: ``box_cut_laser_3mm.svg``, ``box_cut_cnc.dxf``."""
-    stem, _ = os.path.splitext(base_path)
-    by_proc: dict[str, dict[float, list]] = {}
-    for sh in sheets:
-        by_proc.setdefault(getattr(sh, "process", "laser"), {}).setdefault(sh.thickness, []).append(sh)
-    multi_p = len(by_proc) > 1
+    Names say what is on the sheet, see ``sheet_file_stem``. Files from an
+    earlier export to the same base that follow this exact pattern are
+    removed first, so a sheet that no longer exists can't be cut by mistake."""
+    base, _ = os.path.splitext(base_path)
+    for old in _old_exports(base):
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    nums = sheet_numbers(sheets)
     written = []
-    for proc, by_t in by_proc.items():
+    for sh in sheets:
+        proc = getattr(sh, "process", "laser")
         ms = settings.machine(proc) if hasattr(settings, "machine") else settings
+        n, total = nums[sh.index]
+        stem = sheet_file_stem(sh, n, total, base, settings)
+        infos = {sh.index: sheet_caption(sh, n, total)} if getattr(ms, "sheet_info", False) else None
         fmts = ["svg", "dxf"] if ms.output_format == "both" else [ms.output_format]
-        pname = f"_{proc}" if multi_p else ""
-        multi_t = len(by_t) > 1
-        for t, group in by_t.items():
-            tname = f"_{t:g}mm" if multi_t else ""
-            chunks = [[s] for s in group] if ms.file_per_sheet and len(group) > 1 else [group]
-            for ci, chunk in enumerate(chunks):
-                sname = f"_sheet{ci + 1}" if len(chunks) > 1 else ""
-                for fmt in fmts:
-                    p = f"{stem}{pname}{tname}{sname}.{fmt}"
-                    (write_svg if fmt == "svg" else write_dxf)(chunk, p, ms)
-                    written.append(p)
+        for fmt in fmts:
+            p = f"{stem}.{fmt}"
+            (write_svg if fmt == "svg" else write_dxf)([sh], p, ms, infos=infos)
+            written.append(p)
     return written

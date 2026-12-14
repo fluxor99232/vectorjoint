@@ -44,12 +44,18 @@ class MachineSettings:
     allow_rotation: bool = True
     group_by_thickness: bool = True
 
-    # --- output
+    # --- output (one file per sheet)
     labels: bool = True
     label_height: float = 5.0
     draw_sheet_outline: bool = False
+    sheet_info: bool = False            # a line of text above each sheet, on its own layer
     output_format: str = "svg"          # svg | dxf | both
-    file_per_sheet: bool = False
+
+    # --- colours of the layers in the cut files
+    cut_color: str = "#ff0000"          # outlines (CNC: outside of parts)
+    engrave_color: str = "#0000ff"      # part names
+    outline_color: str = "#a0a0a0"      # sheet outline
+    info_color: str = "#00a000"         # sheet info text
 
 
 @dataclass
@@ -74,6 +80,9 @@ class LaserSettings(MachineSettings):
 class CncSettings(MachineSettings):
     # --- cutting
     tool_diameter: float = 6.0          # mm, end mill; parts are never closer than this
+    inside_color: str = "#ff8000"       # holes and slots, on their own layer (CUT_INSIDE)
+    relief: str = "dogbone"             # inside-corner reliefs: dogbone | tbone | none
+    relief_corners: str = "joints"      # joints: only corners at joints | all: every inside corner
 
     # CNC sheets are bigger, need room for the tool, and go to CAM software as DXF
     sheet_width: float = 2500.0

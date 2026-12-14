@@ -939,7 +939,8 @@ class MainWindow(QMainWindow):
         t.setRowCount(0)
         for row, info in enumerate(self.payload.get("sheet_info", [])):
             t.insertRow(row)
-            cells = [str(info["index"] + 1), PROCESS_NAMES.get(info["process"], ""), f"{info['thickness']:g} mm",
+            cells = [f"{info['n']} of {info['total']}", PROCESS_NAMES.get(info["process"], ""),
+                     f"{info['thickness']:g} mm",
                      f"{info['width']:.0f} × {info['height']:.0f}", str(info["parts"]),
                      f"{info['used'] * 100:.0f} %"]
             for col, text in enumerate(cells):
@@ -1055,8 +1056,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Export failed", str(e))
             return
         self._last_export = files
-        names = ", ".join(os.path.basename(f) for f in files)
-        self._status(f"Exported {names}")
+        folder = os.path.dirname(files[0]) if files else ""
+        self._status(f"Exported {len(files)} file{'s' if len(files) != 1 else ''} to {folder}")
 
     def reveal(self):
         files = self._last_export

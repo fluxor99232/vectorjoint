@@ -105,11 +105,12 @@ def test_cli_runs_a_project(design, capsys):
     Project(step=step, settings=s, output=str(d / "cuts" / "mybox")).save(str(d / "box.tabsmith"))
     os.makedirs(d / "cuts")
     assert main([str(d / "box.tabsmith"), "-q"]) == 0
-    assert os.path.exists(d / "cuts" / "mybox.dxf")
-    assert not os.path.exists(d / "box_cut.svg")
+    assert [f for f in os.listdir(d / "cuts")] and \
+        all(f.startswith("mybox_laser_3mm_sheet1of1_") and f.endswith(".dxf") for f in os.listdir(d / "cuts"))
+    assert not [f for f in os.listdir(d) if f.startswith("box_cut")]
     # command line options still win
     assert main([str(d / "box.tabsmith"), "-q", "-f", "svg", "-o", str(d / "x")]) == 0
-    assert os.path.exists(d / "x.svg")
+    assert [f for f in os.listdir(d) if f.startswith("x_laser_") and f.endswith(".svg")]
 
 
 def test_cli_reports_a_missing_project(tmp_path, capsys):

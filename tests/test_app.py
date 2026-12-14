@@ -146,7 +146,7 @@ def test_export_destination(window, mixed, tmp_path, monkeypatch):
 
     # Export (and Auto-Export, which calls the same) writes there
     w.export_quick()
-    assert sorted(os.listdir(out)) == ["parts_3mm.svg", "parts_6mm.svg"]
+    assert [n[:22] for n in sorted(os.listdir(out))] == ["parts_laser_3mm_sheet1", "parts_laser_6mm_sheet1"]
 
     # kept per STEP file
     w.open_file(mixed)
@@ -233,6 +233,23 @@ def test_kerf_is_a_checkbox(window):
     w.settings.laser.kerf_in = "lightburn"
     w.panel.load(w.settings)
     assert not box.isChecked()
+
+
+def test_relief_and_colour_settings(window):
+    from tabsmith.app.settingspanel import ColorButton
+    w = window
+    combo = w.panel.widgets["cnc.relief"]
+    assert combo.currentData() == "dogbone"
+    combo.setCurrentIndex(combo.findData("tbone"))
+    w.panel.widgets["cnc.relief_corners"].setCurrentIndex(w.panel.widgets["cnc.relief_corners"].findData("all"))
+    btn = w.panel.widgets["cnc.inside_color"]
+    assert isinstance(btn, ColorButton) and btn.value() == "#ff8000"
+    btn.setValue("#00ffff")
+    w.panel.widgets["laser.sheet_info"].setChecked(True)
+    w.panel.apply(w.settings)
+    assert (w.settings.cnc.relief, w.settings.cnc.relief_corners) == ("tbone", "all")
+    assert w.settings.cnc.inside_color == "#00ffff" and w.settings.laser.sheet_info
+    assert "laser.file_per_sheet" not in w.panel.widgets
 
 
 def test_toolbar_cannot_be_hidden(window):

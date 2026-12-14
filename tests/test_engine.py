@@ -135,7 +135,7 @@ def test_export_files(step_files, tmp_path):
     import ezdxf
     pl, res, s = run(step_files["tray"], output_format="both")
     files = export_all(res.sheets, str(tmp_path / "tray"), s)
-    assert len(files) == 2
+    assert len(files) == 2 * len(res.sheets)    # one file per sheet and format
     doc = ezdxf.readfile([f for f in files if f.endswith(".dxf")][0])
     cut = [e for e in doc.modelspace() if e.dxf.layer == "CUT"]
     assert len(cut) >= len(res.parts)

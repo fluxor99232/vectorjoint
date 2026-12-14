@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import joints as J
+from . import relief as R
 from .flatten import Part2D, flatten
 from .layout import Sheet, layout, place_label
 from .plates import Plate, analyse_solid, auto_name
@@ -17,7 +18,9 @@ from .stepio import read_step
 # output), never change the 3D joints.
 MACHINE_KEYS = {"cnc_above", "materials", "laser", "cnc"}
 FLATTEN_KEYS = {"kerf", "kerf_in", "kerf_table"}                 # per machine
-OUTPUT_KEYS = {"draw_sheet_outline", "output_format", "file_per_sheet"}  # per machine
+RELIEF_KEYS = {"relief", "relief_corners", "tool_diameter"}      # CNC: change the 3D parts
+OUTPUT_KEYS = {"draw_sheet_outline", "output_format", "sheet_info", "cut_color", "engrave_color",
+               "outline_color", "info_color", "inside_color"}                # per machine
 
 
 @dataclass
@@ -42,6 +45,12 @@ def _joint_relevant(s: Settings) -> dict:
     return d
 
 
+def _relief_relevant(s: Settings, plates) -> tuple:
+    # reliefs depend on which plates are CNC-cut and on the CNC tool and relief settings
+    return (repr({k: getattr(s.cnc, k) for k in RELIEF_KEYS}),
+            tuple(s.process_for(p.thickness) for p in plates))
+
+
 def _flatten_relevant(s: Settings, plates) -> tuple:
     # kerf depends on the laser's kerf settings and on which plates are laser-cut
     return (repr({k: getattr(s.laser, k) for k in FLATTEN_KEYS}),
@@ -63,15 +72,17 @@ class Pipeline:
         self.solids = None
         self.result = Result()
         self._joint_key = None
+        self._relief_key = None
         self._flat_key = None
         self._layout_key = None
-        self.joint_version = 0   # bumps whenever the 3D joints were rebuilt
+        self.joint_version = 0   # bumps whenever the 3D parts changed (joints or reliefs): meshes are stale
+        self.joint_builds = 0    # how often the joint stage ran
 
     def load(self, path: str):
         t = time.time()
         self.path = path
         self.solids = read_step(path)
-        self._joint_key = self._flat_key = self._layout_key = None
+        self._joint_key = self._relief_key = self._flat_key = self._layout_key = None
         self.joint_version += 1
         self.result = Result(path=path)
         self.result.timings["read"] = time.time() - t
@@ -104,12 +115,36 @@ class Pipeline:
             res.info = list(jr.info)
             for name, why in skipped:
                 res.warnings.append(f"skipped '{name}': {why}")
+            for p in plates:
+                p.jointed = p.shape            # before corner reliefs
+            self.joint_builds += 1
             self._joint_key = jk
-            self._flat_key = None
-            self.joint_version += 1
+            self._relief_key = None
             res.timings["joints"] = time.time() - t
 
-        fk = (jk, _flatten_relevant(s, res.plates))
+        rk = (jk, _relief_relevant(s, res.plates))
+        if rk != self._relief_key:
+            t = time.time()
+            res.relief_notes = []
+            regions = [j.region for j in res.joints] + [c.region for c in res.corners]
+            for p in res.plates:
+                p.shape = p.jointed
+                if s.process_for(p.thickness) != "cnc" or s.cnc.relief == "none":
+                    continue
+                if progress:
+                    progress(f"Corner reliefs: {p.name}", 0.8)
+                try:
+                    p.shape, notes = R.add_reliefs(p, regions, s.cnc.tool_diameter, s.cnc.relief,
+                                                   s.cnc.relief_corners, tol=0.3 + s.clearance)
+                except Exception as e:  # keep the part without reliefs
+                    notes = [f"corner reliefs failed ({e})"]
+                res.relief_notes += [f"{p.name}: {n}" for n in notes]
+            self._relief_key = rk
+            self._flat_key = None
+            self.joint_version += 1
+            res.timings["reliefs"] = time.time() - t
+
+        fk = (rk, _flatten_relevant(s, res.plates))
         lk = (fk, repr(_layout_relevant(s)))
         if fk != self._flat_key:
             t = time.time()
@@ -118,6 +153,8 @@ class Pipeline:
             res.parts = []
             for p in res.plates:
                 part = flatten(p, s.kerf_for(p.thickness))
+                if s.process_for(p.thickness) == "cnc" and s.cnc.tool_diameter > 0:
+                    self._check_reach(p, part, s.cnc.tool_diameter)
                 res.parts.append(part)
             self._flat_key = fk
             self._layout_key = None
@@ -154,19 +191,32 @@ class Pipeline:
                 sh.index = i
                 for pl in sh.parts:
                     pl.sheet = i
-            if any(sh.process == "cnc" for sh in sheets) and s.cnc.tool_diameter > 0:
-                lw.append(f"CNC: inside corners come out rounded by the {s.cnc.tool_diameter:g} mm tool, "
-                          "so fingers and slots won't close fully. Tabsmith doesn't add dogbone "
-                          "corners yet.")
+            if any(sh.process == "cnc" for sh in sheets) and s.cnc.tool_diameter > 0 and s.cnc.relief == "none":
+                lw.append(f"CNC: corner reliefs are off, so inside corners come out rounded by the "
+                          f"{s.cnc.tool_diameter:g} mm tool and fingers and slots won't close fully.")
             res.sheets = sheets
             res.layout_warnings = lw
             self._layout_key = lk
             res.timings["layout"] = time.time() - t
         return res
 
+    def _check_reach(self, plate, part, tool):
+        """Report (and keep for the preview) cutouts the CNC tool can't reach."""
+        from .flatten import section_faces
+        try:
+            bad = R.unreachable(section_faces(plate), tool)
+        except Exception as e:
+            part.warnings.append(f"couldn't check whether the {tool:g} mm tool reaches everywhere ({e})")
+            return
+        part.uncut = R.loops_of(bad)
+        for f in bad[:5]:
+            part.warnings.append(R.describe_unreachable(f, plate, self.result.joints, self.result.plates, tool))
+        if len(bad) > 5:
+            part.warnings.append(f"... and {len(bad) - 5} more areas the tool can't reach")
+
     def all_warnings(self) -> list[str]:
         r = self.result
-        out = list(r.warnings)
+        out = list(r.warnings) + list(getattr(r, "relief_notes", []))
         for p in r.plates:
             out += [f"{p.name}: {w}" for w in p.warnings]
         for part in r.parts:

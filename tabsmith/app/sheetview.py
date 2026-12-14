@@ -9,8 +9,7 @@ from PySide6.QtWidgets import (QGraphicsItem, QGraphicsPathItem, QGraphicsRectIt
                                QGraphicsSimpleTextItem, QGraphicsView)
 
 from ..flatten import loop_polyline
-from ..layout import sheet_usage
-from ..settings import PROCESS_NAMES
+from ..export import sheet_caption, sheet_numbers
 from ..text import text_polylines
 from .theme import is_dark
 
@@ -90,6 +89,7 @@ class SheetView(QGraphicsView):
         self.setBackgroundBrush(QColor(38, 38, 41) if dark else QColor(232, 232, 236))
         ox = 0.0
         H = max((s.height for s in sheets), default=0)
+        nums = sheet_numbers(sheets)
         for sh in sheets:
             r = QGraphicsRectItem(ox, H - sh.height, sh.width, sh.height)
             r.setBrush(sheet_fill)
@@ -99,10 +99,7 @@ class SheetView(QGraphicsView):
             self._items.append(r)
             self.sheet_rects[sh.index] = r.rect()
             ms = settings.machine(sh.process) if hasattr(settings, "machine") else settings
-            cap = QGraphicsSimpleTextItem(f"Sheet {sh.index + 1}  ·  {PROCESS_NAMES.get(sh.process, '')}  ·  "
-                                          f"{sh.thickness:g} mm  ·  "
-                                          f"{sh.width:.0f} × {sh.height:.0f} mm  ·  {len(sh.parts)} parts  ·  "
-                                          f"{sheet_usage(sh) * 100:.0f} % used")
+            cap = QGraphicsSimpleTextItem(sheet_caption(sh, *nums[sh.index]))
             cap.setBrush(QColor(150, 150, 156) if dark else QColor(90, 90, 96))
             f = QFont()
             f.setPointSizeF(max(6.0, min(sh.width, 600) / 60))
@@ -117,6 +114,13 @@ class SheetView(QGraphicsView):
                 item.setZValue(1)
                 sc.addItem(item)
                 self._items.append(item)
+                if pl.uncut:
+                    # CNC: areas the tool can't reach
+                    bad = sc.addPath(loops_path(pl.uncut, H, ox), QPen(QColor(255, 140, 0), 0),
+                                     QBrush(QColor(255, 140, 0, 150)))
+                    bad.setZValue(3)
+                    bad.setToolTip(f"{pl.part.name}: the tool can't reach this area (see Issues)")
+                    self._items.append(bad)
                 self.items_by_plate.setdefault(pl.part.plate_index, []).append(item)
                 if ms.labels and pl.label_size > 0:
                     polys = text_polylines(pl.part.name, pl.label_size, *pl.label_pos, angle=pl.label_angle)
