@@ -13,6 +13,11 @@ def _ensure_app():
     if QGuiApplication.instance() is None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         _app = QGuiApplication([])
+        import locale
+        try:
+            locale.setlocale(locale.LC_NUMERIC, "C")   # see stepio._c_numeric
+        except locale.Error:  # pragma: no cover
+            pass
     return True
 
 

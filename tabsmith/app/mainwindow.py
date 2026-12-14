@@ -154,6 +154,13 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
         tb.setIconSize(QSize(18, 18))
+        # Qt's default look for checked toolbar buttons on macOS is grey on grey
+        tb.setStyleSheet("""
+            QToolBar QToolButton { padding: 3px 10px; border-radius: 6px; color: palette(button-text); }
+            QToolBar QToolButton:hover:!checked { background: palette(midlight); }
+            QToolBar QToolButton:checked { background: palette(highlight); color: palette(highlighted-text); }
+            QToolBar QToolButton:disabled { color: palette(mid); }
+        """)
         self.addToolBar(tb)
         tb.addAction(self.act_open)
         tb.addAction(self.act_reload)

@@ -23,7 +23,11 @@ _shape_tool = _static(XCAFDoc_DocumentTool, "ShapeTool")
 _name_id = _static(TDataStd_Name, "GetID")
 
 
+import locale
+import os
 import re
+import shutil
+import tempfile
 
 GENERIC = re.compile(r"^\s*(body|solid|part|root|component|brep|shape|open\s*cascade.*|unnamed)?\s*[#(]?\d*[)]?"
                      r"(\s*\(\d+\))?\s*$", re.I)   # also "Body 01 (1)", Shapr3D's copies
@@ -54,10 +58,46 @@ def _label_name(label) -> str:
 
 def read_step(path: str) -> list[NamedSolid]:
     """Read every solid in a STEP file, with the most specific name available."""
+    _c_numeric()
     try:
-        return _read_xcaf(path)
-    except Exception:
-        return _read_plain(path)
+        with open(path, "rb") as f:
+            head = f.read(4096)
+    except PermissionError as e:
+        raise IOError(
+            f"macOS did not allow Tabsmith to read this file ({e.strerror}). Open System Settings > "
+            "Privacy & Security > Files and Folders and allow Tabsmith access to that folder, "
+            "or move the file to another folder.") from e
+    except OSError as e:
+        raise IOError(f"Could not open the file: {e.strerror or e}") from e
+    if b"ISO-10303-21" not in head:
+        raise IOError("This is not a STEP file (its header is missing).")
+
+    errors = []
+    for attempt in (_read_xcaf, _read_plain):
+        try:
+            return attempt(path)
+        except Exception as e:
+            errors.append(f"{attempt.__name__[1:]}: {e}")
+    # The geometry kernel can trip over some file paths: read a plain copy instead.
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = os.path.join(tmp, "design.step")
+        shutil.copyfile(path, copy)
+        for attempt in (_read_xcaf, _read_plain):
+            try:
+                return attempt(copy)
+            except Exception as e:
+                errors.append(f"{attempt.__name__[1:]} (copy): {e}")
+    raise IOError("The STEP reader rejected this file.\n"
+                  f"Number format: {locale.setlocale(locale.LC_NUMERIC)}\n" + "\n".join(errors))
+
+
+def _c_numeric():
+    """STEP numbers use a decimal point. Qt switches the process to the system locale
+    (e.g. German, with decimal commas), which can make C number parsing fail."""
+    try:
+        locale.setlocale(locale.LC_NUMERIC, "C")
+    except locale.Error:  # pragma: no cover
+        pass
 
 
 def _read_plain(path):

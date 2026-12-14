@@ -39,6 +39,13 @@ def main(argv=None):
     app.setApplicationName("Tabsmith")
     app.setOrganizationName("Tabsmith")
     app.setApplicationDisplayName("Tabsmith")
+    # Qt switches C number formatting to the system locale (decimal commas in German);
+    # the geometry kernel's STEP parser needs decimal points
+    import locale
+    try:
+        locale.setlocale(locale.LC_NUMERIC, "C")
+    except locale.Error:  # pragma: no cover
+        pass
     from .mainwindow import MainWindow
     w = MainWindow()
     app.window = w
