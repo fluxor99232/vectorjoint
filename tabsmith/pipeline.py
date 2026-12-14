@@ -52,7 +52,7 @@ def _dado_relevant(s: Settings) -> str:
     # to tabs); only when dados are in use, so other machine settings never redo the joints
     if s.cnc.t_joints != "dado" and not any(o.kind == "dado" for o in s.joint_overrides.values()):
         return ""
-    return repr((s.cnc.t_joints, s.cnc.dado_depth, s.cnc.tool_diameter, s.cnc_above, s.materials))
+    return repr((s.cnc.t_joints, s.cnc.dado_depth, s.cnc.dado_setback, s.cnc.tool_diameter, s.cnc_above, s.materials))
 
 
 def _relief_relevant(s: Settings, plates) -> tuple:
@@ -158,7 +158,9 @@ class Pipeline:
                 try:
                     p.shape, notes = R.add_reliefs(p, regions, s.cnc.tool_diameter, s.cnc.relief,
                                                    s.cnc.relief_corners, tol=0.3 + s.clearance,
-                                                   pockets=p.pockets)
+                                                   pockets=p.pockets,
+                                                   no_relief=[j.region for j in res.joints if j.kind == "dado"
+                                                              and p.index in j.dado[:2]])
                     if p.pockets:
                         p.pockets = P.match(pocket_floors(p), p.pockets)
                 except Exception as e:  # keep the part without reliefs

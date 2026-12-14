@@ -196,17 +196,23 @@ CNC = [
          "All inside corners: every sharp inside corner, e.g. for square cutouts."),
     ]),
     ("Joints", [
-        ("cnc.t_joints", "T-joints", lambda: _combo([("tabs", "Tabs and slots"), ("dado", "Dado")]),
+        ("cnc.t_joints", "T-joints", lambda: _combo([("tabs", "Tabs and slots"), ("dado", "Hidden dado")]),
          "How a part whose edge ends on the face of a CNC part is joined to it.\n"
          "Tabs and slots: tabs go through slots cut in the other part.\n"
-         "Dado: the edge sits in a groove milled into the other part's face; nothing shows on "
-         "its far side. Grooves go on the pocket layers. Grooves that stop inside the part get "
-         "reliefs at their ends.\n"
-         "Joints where this doesn't work (the other part is cut on the laser, the groove would "
-         "be narrower than the tool) stay tabs and slots. Each joint can be changed in the Joints list."),
+         "Hidden dado: the edge sits in a groove milled into the other part's face. The groove "
+         "stops short of both ends of the joint, so it never reaches an edge or another joint and "
+         "nothing shows from outside: the inserted part keeps a tongue in the middle and its "
+         "shoulders cover the groove's ends. Grooves go on the pocket layers and need no relief.\n"
+         "Joints where this doesn't work (the other part is cut on the laser, the groove would be "
+         "narrower than the tool or run along an edge, the joint is too short) stay tabs and slots. "
+         "Each joint can be changed in the Joints list."),
         ("cnc.dado_depth", "Dado depth", lambda: _dspin(5, 90, 1, 0, " %"),
          "Groove depth as a share of the grooved part's thickness. A third is common; deeper "
          "grooves hold better but weaken the grooved part."),
+        ("cnc.dado_setback", "Dado setback", lambda: _dspin(0, 200, 1, 1),
+         "How far the tongue stops short of each end of the joint. The groove runs a tool radius "
+         "further, so this minus the tool radius is the material left between the groove and the "
+         "edge (at least 2 mm is kept)."),
     ]),
     ("Screw holes", [
         ("cnc.screws", "", lambda: QCheckBox("Screw holes to hold parts down"),

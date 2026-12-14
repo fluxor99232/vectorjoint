@@ -17,7 +17,7 @@ your laser software.
    | Situation | Joint |
    |---|---|
    | Edge meets edge (box corner) | **Finger joint** |
-   | Edge of one plate in the middle of another (shelf in a side, divider in a floor) | **Tabs through slots**, or on the CNC optionally a **dado** (the edge sits in a groove, see below) |
+   | Edge of one plate in the middle of another (shelf in a side, divider in a floor) | **Tabs through slots**, or on the CNC optionally a **hidden dado** (the edge sits in a groove, see below) |
    | Plates cross each other (egg crate, crossing dividers) | **Cross-halving**, slots from opposite edges |
    | A plate passes right through another, so no halving slot can open to an edge (raised bottom through dividers) | **Split**: the smaller plate is cut into two halves (e.g. *Divider (upper)* / *(lower)*) whose tabs alternate through slots in the bigger one. *Flip* splits the other plate instead. If you modelled the halves yourself (no-overlap style), they get the same alternating tabs |
    | Three plates meet at a corner | Corner cube goes to one plate; the finger patterns of all three joints are arranged around it so nothing comes loose |
@@ -149,8 +149,8 @@ tune joints in the app and batch-export from a script.
 | Part spacing / margin | Default 10 mm each. |
 | Corner reliefs | **Dogbone** (default): a tool-sized circle on each inside corner's bisector. **T-bone**: the circle extends the longer wall, so that wall stays straight. **None**: corners stay rounded by the tool. |
 | Relief at | **Joint corners** (default): only corners of fingers, slots and notches. **All inside corners**: decorative cutouts too. |
-| T-joints | **Tabs and slots** (default) or **Dado**: a part whose edge ends on the face of a CNC part sits in a groove milled into that face. See *Dados* below. |
-| Dado depth | Groove depth as a share of the grooved part's thickness (default 33 %). |
+| T-joints | **Tabs and slots** (default) or **Hidden dado**: a part whose edge ends on the face of a CNC part sits in a groove milled into that face. See *Dados* below. |
+| Dado depth / setback | Groove depth as a share of the grooved part's thickness (default 33 %); how far the tongue stops short of each end of the joint (default 10 mm). |
 | Screw holes | Off by default. Drill holes in every part, to screw the sheet to the spoilboard before cutting: parts stay held down without tabs. Layer `DRILL` (circles). See below. |
 | Drill diameter / Distance to cuts / Max. distance to a screw | Hole size (default 4 mm); minimum distance from a hole's edge to any cut, leaving room for the screw head or washer (default 8 mm); no point of a part farther than this from a screw (default 300 mm). |
 | Format | DXF by default, without engraved names. |
@@ -228,24 +228,30 @@ on their own layers, one per side and depth: `POCKET_A_10mm`,
 The Sheets preview fills pockets in the pocket colour; B pockets have a dashed
 outline.
 
-**Dados (CNC).** With *T-joints: Dado* (or *Dado* for one joint in the Joints
-list), a shelf or divider isn't held by tabs through slots: its edge sits in a
-groove milled into the other part, so nothing shows on the far side. Model it
-as before (the shelf stops at the side's face, or runs into it); Tabsmith cuts
-the groove and lengthens the shelf by the groove depth.
+**Dados (CNC).** With *T-joints: Hidden dado* (or *Dado* for one joint in the
+Joints list), a shelf or divider isn't held by tabs through slots: its edge
+sits in a groove milled into the other part, so nothing shows on the far side.
+Model it as before (the shelf stops at the side's face, or runs into it).
 
-* The groove is as wide as the inserted part plus *Finger clearance*, and
-  *Dado depth* deep. It's a pocket: layer `POCKET_A_…`, the grooved face up.
-* Grooves that run out of the part's edge need no relief there. Where a groove
-  stops inside the part (a shelf that stops at the back panel), its inside
-  corners get reliefs like other joint corners; grooves meeting in a T need none.
+* The dados are *hidden*: the shelf keeps a tongue that stops *Dado setback*
+  short of both ends of the joint, and its shoulders sit on the face. The
+  groove is a closed pocket that never reaches an edge or another joint, so
+  nothing shows from the front either.
+* The groove is as wide as the inserted part plus *Finger clearance*, *Dado
+  depth* deep, and a tool radius longer than the tongue at each end: the
+  tool's round ends then clear the square tongue, and no relief is needed.
+  Those ends are under the shoulders. Layer `POCKET_A_…`, the grooved face up.
+* Grooves are rectangles in the file: your CAM software rounds their corners
+  with the tool.
 * A part with grooves in both faces gets a note in the Joints list: it has to
   be machined from both sides (its B pockets).
-* T-joints stay tabs and slots where a dado doesn't work: the grooved part is
-  cut on the laser, or the groove would be narrower than the tool. Asking for
-  a dado on such a joint, or on a joint that isn't a T-joint, leaves a note.
-* Not yet: stopped grooves that end before the front edge (hidden dados), and
-  dados in parts on the laser.
+* A T-joint stays tabs and slots where a hidden dado doesn't work: the grooved
+  part is cut on the laser, the groove would be narrower than the tool or
+  leave less than 2 mm to an edge, or the joint is shorter than twice the
+  setback plus two tool diameters. Asking for a dado on such a joint, or on
+  one that isn't a T-joint, leaves a note.
+* Assembly is the same as with tabs and slots: the shelf goes straight in,
+  it can't slide in from the front.
 
 ## LightBurn
 

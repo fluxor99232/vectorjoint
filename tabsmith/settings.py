@@ -81,6 +81,7 @@ class CncSettings(MachineSettings):
     # --- joints
     t_joints: str = "tabs"              # T-joints into CNC parts: tabs (through slots) | dado (groove)
     dado_depth: float = 33.0            # % of the grooved part's thickness
+    dado_setback: float = 10.0          # mm the tongue stops short of each end of the joint (hidden dado)
 
     # --- cutting
     tool_diameter: float = 6.0          # mm, end mill; parts are never closer than this

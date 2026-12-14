@@ -1,6 +1,8 @@
-"""Dado joints: T-joints into CNC parts made as grooves instead of tabs and
-slots. The groove is a pocket of the grooved part, so the pocket pipeline
-(layers, reliefs, reach check, A/B sides) handles the rest."""
+"""Dado joints: T-joints into CNC parts made as hidden dados instead of tabs
+and slots. The inserted part keeps a tongue that stops short of both ends of
+the joint; the groove is a closed pocket in the grooved part, a tool radius
+longer than the tongue at each end, so the pocket pipeline (layers, reach
+check, A/B sides) handles the rest and no relief is needed."""
 import os
 import sys
 
@@ -40,7 +42,8 @@ def dado(**kw):
 
 
 def check_valid(res):
-    """The invariants of test_joints_are_valid."""
+    """The invariants of test_joints_are_valid. The groove's overcut ends are
+    air nobody gets: a few hundred mm^3, within the tolerance."""
     for i, a in enumerate(res.plates):
         for b in res.plates[i + 1:]:
             assert volume(common(a.jointed, b.jointed)) < 1e-2, (a.name, b.name)
@@ -67,8 +70,11 @@ def test_t_joints_become_dados(shelf):
     parts = by_name(res)
     # grooves are pockets a third of 6 mm deep; no slots go through
     for name in ("Side L", "Side R", "Bottom", "Shelf", "Back"):
-        assert [(pk.side, round(pk.depth, 2)) for pk in parts[name].pockets] == [("A", 1.98)], name
+        want = [("A", 1.98)] * (2 if name == "Back" else 1)       # the back has the shelf's and the divider's
+        assert [(pk.side, round(pk.depth, 2)) for pk in parts[name].pockets] == want, name
         assert not parts[name].holes, name
+        # closed rectangles, no reliefs: their ends are under the shoulders
+        assert all([len(lp) for lp in pk.loops] == [4] for pk in parts[name].pockets), name
     # the grooved face is laid out facing up
     assert parts["Side R"].flipped and not parts["Side L"].flipped
     # inserted parts end in a plain tongue: no tabs, no pockets
@@ -84,21 +90,26 @@ def groove_in_side(res):
 
 def test_groove_volume_and_depth(shelf):
     res = shelf.run(dado(dado_depth=50))
-    # the shelf (6 x 194 mm across the joint) goes 3 mm into the side
-    assert groove_in_side(res) == pytest.approx(6 * 3 * 194, rel=1e-3)
+    # the joint is 194 mm long; the tongue stops 10 mm short of both ends (174 mm)
+    # and goes 3 mm into the side; the groove is 3 mm (the tool radius) longer at each end
+    assert groove_in_side(res) == pytest.approx(6 * 3 * 180, rel=1e-3)
     plates = {p.name: p for p in res.plates}
-    assert volume(common(plates["Shelf"].jointed, plates["Side L"].extended)) == pytest.approx(6 * 3 * 194, rel=1e-3)
+    assert volume(common(plates["Shelf"].jointed, plates["Side L"].extended)) == pytest.approx(6 * 3 * 174, rel=1e-3)
+    # the groove keeps 7 mm from the front edge and from the back panel's joint
+    (lp,) = by_name(res)["Side L"].pockets[0].loops
+    ys = sorted(abs(p[1]) for p in lp)
+    assert ys[0] == pytest.approx(7) and ys[-1] == pytest.approx(187)
 
 
-def test_stopped_ends_get_reliefs_through_ends_dont(shelf):
+def test_no_reliefs_at_hidden_dados(shelf):
     plain = by_name(shelf.run(dado(relief="none")))
-    relieved = by_name(shelf.run(dado(relief="dogbone")))
-    # the shelf groove in a side runs out of the front edge and stops at the
-    # back panel: 2 corners relieved, each turning one vertex into three
-    assert [len(lp) for lp in plain["Side L"].pockets[0].loops] == [4]
-    assert [len(lp) for lp in relieved["Side L"].pockets[0].loops] == [8]
-    # the tool reaches everything, including the rabbet in the back and the
-    # T where the divider's groove meets the shelf's
+    relieved = by_name(shelf.run(dado(relief="dogbone", relief_corners="all")))
+    for name, part in relieved.items():
+        # neither in the grooves nor at the steps of the inserted parts' shoulders
+        assert [len(lp) for pk in part.pockets for lp in pk.loops] == \
+            [len(lp) for pk in plain[name].pockets for lp in pk.loops], name
+    assert len(relieved["Divider"].outer) == len(plain["Divider"].outer) == 16
+    # the tool reaches everything that matters
     for part in relieved.values():
         assert not part.uncut, part.name
 
@@ -108,7 +119,7 @@ def test_clearance_widens_the_groove(shelf):
     s.clearance = 0.2
     res = shelf.run(s)
     check_valid(res)
-    assert groove_in_side(res) == pytest.approx(6.2 * 1.98 * 194, rel=2e-3)
+    assert groove_in_side(res) == pytest.approx(6.2 * 1.98 * 180, rel=2e-3)
 
 
 def test_fallbacks(shelf):
@@ -116,6 +127,12 @@ def test_fallbacks(shelf):
     res = shelf.run(dado(tool_diameter=8))
     assert {j.kind for j in res.joints} == {"fingers", "tabs"}
     assert not any(j.notes for j in res.joints)
+    # too short for the setbacks plus a tongue of 2 tool diameters (202 mm): the
+    # 194 mm joints stay tabs, the longer ones into the back become dados
+    res = shelf.run(dado(dado_setback=95))
+    dados = {j.key for j in res.joints if j.kind == "dado"}
+    assert dados == {"Back | Shelf", "Back | Divider"}
+    assert all(j.length >= 202 for j in res.joints if j.kind == "dado")
     # the grooved part is on the laser: tabs, and a note only where the user asked for a dado
     s = Settings(cnc_above=10)
     s.cnc.t_joints = "dado"
@@ -172,3 +189,34 @@ def test_groove_layers(shelf, tmp_path):
     for f in files:
         layers |= {e.dxf.layer for e in ezdxf.readfile(f).modelspace()}
     assert "POCKET_A_1.98mm" in layers
+
+
+def test_groove_along_an_edge_stays_tabs(tmp_path_factory):
+    # a shelf 1 mm from the panel's bottom edge: the groove would leave a 1 mm wall
+    pl = load(tmp_path_factory, "edge", [
+        ("Panel", box(0, 0, 0, 12, 200, 300)),
+        ("Shelf", box(12, 0, 1, 112, 200, 13)),
+    ])
+    s = dado()
+    res = pl.run(s)
+    assert [j.kind for j in res.joints] == ["tabs"]
+    s.joint_overrides = {res.joints[0].key: JointOverride(kind="dado")}
+    res = pl.run(s)
+    assert res.joints[0].kind == "tabs" and "edge" in res.joints[0].notes[0]
+
+
+def test_inserted_part_never_owns_a_corner(tmp_path_factory):
+    # overlap style: the shelf runs into the side and the back, and is the biggest
+    # part, so it would own the 3-way corner (and poke through the side and back)
+    pl = load(tmp_path_factory, "corner", [
+        ("Side", box(0, 0, 0, 6, 200, 300)),
+        ("Back", box(0, 194, 0, 200, 200, 300)),
+        ("Shelf", box(0, 0, 100, 400, 200, 106)),
+    ])
+    res = pl.run(dado())
+    # the side|back finger joint is cut in two by the corner
+    assert sorted(j.kind for j in res.joints) == ["dado", "dado", "fingers", "fingers"]
+    assert len(res.corners) == 1 and res.plates[res.corners[0].owner].name != "Shelf"
+    check_valid(res)
+    shelf = {p.name: p for p in res.plates}["Shelf"]
+    assert volume(common(shelf.jointed, box(0, 194, 100, 6, 200, 106))) < 1e-3
