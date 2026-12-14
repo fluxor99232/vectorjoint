@@ -1,0 +1,104 @@
+"""Command line: ``tabsmith design.step [-o out.svg] [--watch]``.
+
+Settings come from ``design.tabsmith.json`` next to the STEP file (written by
+the app), then command line options override them."""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+
+from .settings import Settings, sidecar_path
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="tabsmith", description="Finger joints + flat layout from a STEP file")
+    ap.add_argument("step", help="STEP file (.step / .stp)")
+    ap.add_argument("-o", "--output", help="output base path (default: next to the STEP file)")
+    ap.add_argument("-f", "--format", choices=["svg", "dxf", "both"])
+    ap.add_argument("--finger", type=float, help="finger width in mm (0 = auto)")
+    ap.add_argument("--kerf", type=float, help="laser kerf in mm")
+    ap.add_argument("--clearance", type=float, help="extra gap per finger side in mm")
+    ap.add_argument("--sheet", help="sheet size WxH in mm, e.g. 600x400 (H=0: unlimited)")
+    ap.add_argument("--no-labels", action="store_true")
+    ap.add_argument("--no-extend", action="store_true", help="don't extend butt joints")
+    ap.add_argument("--settings", help="settings JSON (default: the sidecar next to the STEP)")
+    ap.add_argument("--watch", action="store_true", help="re-export whenever the STEP file changes")
+    ap.add_argument("-q", "--quiet", action="store_true")
+    return ap
+
+
+def settings_from_args(a) -> Settings:
+    sp = a.settings or sidecar_path(a.step)
+    s = Settings.load(sp) if os.path.exists(sp) else Settings()
+    if a.format:
+        s.output_format = a.format
+    if a.finger is not None:
+        s.finger_width = a.finger
+    if a.kerf is not None:
+        s.kerf = a.kerf
+    if a.clearance is not None:
+        s.clearance = a.clearance
+    if a.sheet:
+        w, h = a.sheet.lower().split("x")
+        s.sheet_width, s.sheet_height = float(w), float(h)
+    if a.no_labels:
+        s.labels = False
+    if a.no_extend:
+        s.extend_butt_joints = False
+    return s
+
+
+def run_once(a) -> int:
+    from .pipeline import process
+    s = settings_from_args(a)
+    out = a.output or os.path.splitext(a.step)[0] + "_cut"
+    t = time.time()
+    pl, res, files = process(a.step, s, out)
+    if not a.quiet:
+        print(f"{len(res.plates)} plates, {len(res.joints)} joints, "
+              f"{len(res.sheets)} sheet(s) in {time.time() - t:.1f}s")
+        kinds = {}
+        for j in res.joints:
+            kinds[j.kind] = kinds.get(j.kind, 0) + 1
+        if kinds:
+            print("  joints: " + ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())))
+        for w in pl.all_warnings():
+            print("  warning:", w)
+        for f in files:
+            print("  wrote", f)
+    return 0
+
+
+def main(argv=None) -> int:
+    a = build_parser().parse_args(argv)
+    if not os.path.exists(a.step):
+        print(f"no such file: {a.step}", file=sys.stderr)
+        return 2
+    if not a.watch:
+        return run_once(a)
+    print(f"watching {a.step} (ctrl-c to stop)")
+    last = None
+    while True:
+        try:
+            st = os.stat(a.step)
+            sig = (st.st_mtime, st.st_size)
+            if sig != last:
+                time.sleep(0.5)  # let the exporter finish writing
+                st2 = os.stat(a.step)
+                if (st2.st_mtime, st2.st_size) == sig:
+                    last = sig
+                    try:
+                        run_once(a)
+                    except Exception as e:  # keep watching
+                        print("  error:", e)
+            time.sleep(1.0)
+        except KeyboardInterrupt:
+            return 0
+        except FileNotFoundError:
+            time.sleep(1.0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

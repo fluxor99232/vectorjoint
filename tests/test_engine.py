@@ -1,0 +1,148 @@
+"""End-to-end checks on the sample models.
+
+The key invariants of a correct joint set:
+  * no two finished parts overlap in 3D (they can be assembled),
+  * no material is lost: the parts fill exactly the union of the
+    (butt-extended) plates,
+  * every part is still a single piece,
+  * the output files are produced and are valid."""
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from tabsmith.occ import common, fuse_many, solids, volume  # noqa: E402
+from tabsmith.pipeline import Pipeline  # noqa: E402
+from tabsmith.settings import JointOverride, Settings  # noqa: E402
+from tabsmith.export import export_all  # noqa: E402
+from tests import models  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def step_files(tmp_path_factory):
+    return models.write_all(str(tmp_path_factory.mktemp("models")))
+
+
+def run(path, **kw):
+    s = Settings(**kw)
+    pl = Pipeline()
+    pl.load(path)
+    return pl, pl.run(s), s
+
+
+EXPECTED = {
+    #             plates joints  kinds
+    "butt_box": (5, 8, {"fingers": 8}),
+    "overlap_box": (6, 12, {"fingers": 12}),
+    "shelf": (7, 14, {"fingers": 8, "tabs": 6}),
+    "egg_crate": (5, 6, {"halving": 6}),
+    "tray": (7, 17, {"fingers": 8, "tabs": 8, "halving": 1}),
+}
+
+
+@pytest.mark.parametrize("name", list(EXPECTED))
+def test_joints_are_valid(step_files, name):
+    pl, res, s = run(step_files[name])
+    n_plates, n_joints, kinds = EXPECTED[name]
+    assert len(res.plates) == n_plates
+    assert len(res.joints) == n_joints
+    got = {}
+    for j in res.joints:
+        got[j.kind] = got.get(j.kind, 0) + 1
+    assert got == kinds
+
+    # no interference between finished parts
+    for i, a in enumerate(res.plates):
+        for b in res.plates[i + 1:]:
+            v = volume(common(a.shape, b.shape))
+            assert v < 1e-2, f"{a.name} and {b.name} overlap by {v:.3f} mm^3"
+
+    # nothing lost, nothing added
+    union = volume(fuse_many([p.extended for p in res.plates]))
+    total = sum(volume(p.shape) for p in res.plates)
+    assert abs(total - union) < 1e-3 * union
+
+    # single pieces, nothing left over
+    for p in res.plates:
+        assert len([x for x in solids(p.shape) if volume(x) > 1e-3]) == 1, p.name
+    for part in res.parts:
+        assert part.outer and not part.extra_outers, part.name
+    assert not [w for w in pl.all_warnings() if "loose" in w or "split" in w]
+
+
+def test_halving_slots_open_from_opposite_edges(step_files):
+    pl, res, s = run(step_files["egg_crate"], kerf=0)
+    for part in res.parts:
+        # slots are notches in the outline, never holes
+        assert not part.holes
+    for j in res.joints:
+        assert len(j.segments) == 2 and j.segments[0].owner != j.segments[1].owner
+
+
+def test_tabs_make_slots_in_the_pierced_plate(step_files):
+    pl, res, s = run(step_files["shelf"], kerf=0)
+    by = {p.name: p for p in res.parts}
+    # each side has 5 tabs of the fixed shelf going through it
+    assert len(by["Side L"].holes) == 5
+    assert len(by["Bottom"].holes) == 5      # divider tabs
+    assert len(by["Back"].holes) == 11 + 6   # shelf + divider tabs
+
+
+def test_overrides(step_files):
+    path = step_files["overlap_box"]
+    pl, res, s = run(path)
+    key = res.joints[0].key
+    s.joint_overrides[key] = JointOverride(kind="fingers", count=5)
+    res = pl.run(s)
+    j = [j for j in res.joints if j.key == key][0]
+    assert len(j.segments) == 5
+    s.joint_overrides[key] = JointOverride(kind="butt")
+    res = pl.run(s)
+    j = [j for j in res.joints if j.key == key][0]
+    assert len(j.segments) == 1
+    for i, a in enumerate(res.plates):
+        for b in res.plates[i + 1:]:
+            assert volume(common(a.shape, b.shape)) < 1e-2
+
+
+def test_kerf_grows_parts(step_files):
+    _, r0, _ = run(step_files["butt_box"], kerf=0)
+    _, r1, _ = run(step_files["butt_box"], kerf=0.2)
+    from tabsmith.flatten import loop_area
+    a0 = abs(loop_area(r0.parts[0].outer))
+    a1 = abs(loop_area(r1.parts[0].outer))
+    assert a1 > a0
+    # the finger hole in the front shrinks
+    f0 = [p for p in r0.parts if p.name == "Front"][0]
+    f1 = [p for p in r1.parts if p.name == "Front"][0]
+    assert abs(loop_area(f1.holes[0])) < abs(loop_area(f0.holes[0]))
+
+
+def test_export_files(step_files, tmp_path):
+    import ezdxf
+    pl, res, s = run(step_files["tray"], output_format="both")
+    files = export_all(res.sheets, str(tmp_path / "tray"), s)
+    assert len(files) == 2
+    doc = ezdxf.readfile([f for f in files if f.endswith(".dxf")][0])
+    cut = [e for e in doc.modelspace() if e.dxf.layer == "CUT"]
+    assert len(cut) >= len(res.parts)
+    svg = open([f for f in files if f.endswith(".svg")][0]).read()
+    assert svg.count("<path") >= len(res.parts)
+    import xml.dom.minidom
+    xml.dom.minidom.parseString(svg)
+
+
+def test_layout_respects_sheet(step_files):
+    pl, res, s = run(step_files["butt_box"], sheet_width=300, sheet_height=250)
+    for sh in res.sheets:
+        for p in sh.parts:
+            assert p.x >= 0 and p.y >= 0
+            assert p.x + p.w <= sh.width + 1e-6 and p.y + p.h <= sh.height + 1e-6
+    # parts on one sheet must not overlap
+    for sh in res.sheets:
+        for i, a in enumerate(sh.parts):
+            for b in sh.parts[i + 1:]:
+                assert a.x + a.w <= b.x + 1e-6 or b.x + b.w <= a.x + 1e-6 or \
+                    a.y + a.h <= b.y + 1e-6 or b.y + b.h <= a.y + 1e-6

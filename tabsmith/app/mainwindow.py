@@ -1,0 +1,798 @@
+"""Main window."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+from PySide6.QtCore import QFileSystemWatcher, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QIcon, QKeySequence
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
+                               QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+                               QMessageBox, QProgressBar, QPushButton, QSlider, QSplitter, QStackedWidget,
+                               QTableWidget, QTableWidgetItem, QTabWidget, QToolBar, QToolButton,
+                               QVBoxLayout, QWidget)
+
+from .. import __version__
+from ..export import export_all
+from ..settings import JointOverride, PartOverride, Settings, sidecar_path
+from .settingspanel import SettingsPanel
+from .sheetview import SheetView
+from .viewer3d import Viewer3D
+from .worker import Worker
+
+STEP_FILTER = "STEP files (*.step *.stp *.STEP *.STP)"
+KIND_ITEMS = [("auto", "Auto"), ("fingers", "Fingers"), ("tabs", "Tabs"),
+              ("halving", "Halving"), ("butt", "Butt"), ("none", "Leave as is")]
+KIND_NAMES = dict(KIND_ITEMS)
+
+HELP_TEXT = """
+<h3>How to model for Tabsmith</h3>
+<ul>
+<li>Every part is a flat plate of one material thickness. Different thicknesses are fine:
+each gets its own sheets.</li>
+<li>Where two plates meet, either let one <b>stop at the face</b> of the other (butt joint,
+the natural way in Shapr3D) or let them <b>overlap</b> at the corner. Both work.</li>
+<li>Plates that cross each other become <b>cross-halving</b> joints. A plate whose edge sits in the middle
+of another becomes <b>tabs through slots</b>. Edge-to-edge corners become <b>finger joints</b>.
+Corners where three plates meet are handled automatically.</li>
+<li>Name your bodies in Shapr3D: names become part labels and keep your per-joint settings
+when you re-export.</li>
+<li>Export as STEP into a folder and keep <b>Watch</b> on: Tabsmith reloads (and can re-export)
+whenever the file changes.</li>
+</ul>
+<h3>Mouse and trackpad</h3>
+<p>3D: drag to orbit, right-drag or shift-drag to pan, scroll or pinch to zoom; on a trackpad
+two-finger scroll orbits and shift + scroll pans. Double-click fits the view. Click a part to select it.</p>
+"""
+
+
+class MainWindow(QMainWindow):
+    requestLoad = Signal(str)
+    requestRun = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Tabsmith")
+        self.setUnifiedTitleAndToolBarOnMac(True)
+        self.resize(1440, 900)
+        self.qs = QSettings("Tabsmith", "Tabsmith")
+        self.path: str | None = None
+        self.settings = self._default_settings()
+        self.payload = None
+        self._busy = False
+        self._pending = False
+        self._export_after_run = False
+        self._selected_joint = None
+
+        # worker thread
+        self.thread = QThread(self)
+        self.worker = Worker()
+        self.worker.moveToThread(self.thread)
+        self.requestLoad.connect(self.worker.load)
+        self.requestRun.connect(self.worker.run)
+        self.worker.loaded.connect(self._on_loaded)
+        self.worker.done.connect(self._on_done)
+        self.worker.failed.connect(self._on_failed)
+        self.worker.progress.connect(self._on_progress)
+        self.thread.start()
+
+        self.watcher = QFileSystemWatcher(self)
+        self.watcher.fileChanged.connect(self._on_file_changed)
+        self.watcher.directoryChanged.connect(self._on_file_changed)
+        self._reload_timer = QTimer(self, singleShot=True, interval=800, timeout=self._reload_if_stable)
+        self._last_sig = None
+        self._run_timer = QTimer(self, singleShot=True, interval=250, timeout=self._start_run)
+
+        self._build_actions()
+        self._build_ui()
+        self._build_menus()
+        self.setAcceptDrops(True)
+        self._update_enabled()
+
+    # ------------------------------------------------------------------ setup
+    def _default_settings(self) -> Settings:
+        raw = self.qs.value("defaults")
+        if raw:
+            try:
+                import json
+                s = Settings.from_dict(json.loads(raw))
+                s.joint_overrides, s.part_overrides = {}, {}
+                return s
+            except Exception:
+                pass
+        return Settings()
+
+    def _build_actions(self):
+        st = self.style()
+        A = lambda text, slot, key=None, icon=None: self._action(text, slot, key, icon)
+        self.act_open = A("Open…", self.open_dialog, QKeySequence.Open, "document-open")
+        self.act_reload = A("Reload", self.reload, QKeySequence("Ctrl+R"), "view-refresh")
+        self.act_export = A("Export", self.export_quick, QKeySequence("Ctrl+E"), "document-save")
+        self.act_export_as = A("Export As…", self.export_as, QKeySequence("Ctrl+Shift+E"))
+        self.act_reveal = A("Show in Finder" if sys.platform == "darwin" else "Show Folder", self.reveal)
+        self.act_watch = A("Watch File", None)
+        self.act_watch.setCheckable(True)
+        self.act_watch.setChecked(self.qs.value("watch", True, type=bool))
+        self.act_watch.setToolTip("Reload automatically when the STEP file changes")
+        self.act_watch.toggled.connect(self._watch_toggled)
+        self.act_autoexport = A("Auto-Export", None)
+        self.act_autoexport.setCheckable(True)
+        self.act_autoexport.setChecked(self.qs.value("autoexport", False, type=bool))
+        self.act_autoexport.setToolTip("Write the cut files again every time the STEP file changes")
+        self.act_autoexport.toggled.connect(lambda v: self.qs.setValue("autoexport", v))
+        self.act_defaults = A("Use Settings as Default for New Files", self.save_defaults)
+        self.act_reset = A("Reset Joint Overrides", self.reset_overrides)
+        self.act_help = A("How to Model…", self.show_help, QKeySequence.HelpContents)
+        self.act_fit = A("Fit View", lambda: (self.viewer.fit(), self.sheets.fit()), QKeySequence("Ctrl+0"))
+
+        self.view_group = QActionGroup(self)
+        self.act_3d = A("3D", lambda: self.center.setCurrentIndex(0), QKeySequence("Ctrl+1"))
+        self.act_2d = A("Sheets", lambda: self.center.setCurrentIndex(1), QKeySequence("Ctrl+2"))
+        for a in (self.act_3d, self.act_2d):
+            a.setCheckable(True)
+            self.view_group.addAction(a)
+        self.act_3d.setChecked(True)
+
+    def _action(self, text, slot, key=None, icon=None):
+        a = QAction(text, self)
+        if icon:
+            a.setIcon(QIcon.fromTheme(icon))
+        if key:
+            a.setShortcut(key)
+        if slot:
+            a.triggered.connect(slot)
+        return a
+
+    def _build_ui(self):
+        tb = QToolBar("Main", self)
+        tb.setMovable(False)
+        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        tb.setIconSize(QSize(18, 18))
+        self.addToolBar(tb)
+        tb.addAction(self.act_open)
+        tb.addAction(self.act_reload)
+        tb.addAction(self.act_watch)
+        tb.addSeparator()
+        tb.addAction(self.act_3d)
+        tb.addAction(self.act_2d)
+        spacer = QWidget()
+        spacer.setSizePolicy(spacer.sizePolicy().horizontalPolicy().Expanding, spacer.sizePolicy().verticalPolicy())
+        tb.addWidget(spacer)
+        tb.addAction(self.act_autoexport)
+        self.btn_export = QToolButton()
+        self.btn_export.setDefaultAction(self.act_export)
+        self.btn_export.setStyleSheet("QToolButton { font-weight: 600; padding: 3px 12px; }")
+        tb.addWidget(self.btn_export)
+
+        # left: parts / joints / issues
+        self.left = QTabWidget()
+        self.left.setDocumentMode(True)
+        self.parts_table = self._table(["", "Part", "Thick.", "Size (mm)", "Qty", "Priority"])
+        self.parts_table.itemChanged.connect(self._part_item_changed)
+        self.parts_table.itemSelectionChanged.connect(self._part_selected)
+        self.joints_table = self._table(["Joint", "Type", "Count", "Flip", "Length"])
+        self.joints_table.setToolTip("Select a joint to highlight it in 3D. Change its type, segment "
+                                     "count or direction here; changes are kept for this design.")
+        self.joints_table.itemChanged.connect(self._joint_item_changed)
+        self.joints_table.itemSelectionChanged.connect(self._joint_selected)
+        self.issues = QListWidget()
+        self.issues.setWordWrap(True)
+        self.issues.setAlternatingRowColors(True)
+        self.left.addTab(self.parts_table, "Parts")
+        self.left.addTab(self.joints_table, "Joints")
+        self.left.addTab(self.issues, "Issues")
+
+        # centre: 3D / sheets / welcome
+        self.viewer = Viewer3D()
+        self.viewer.partClicked.connect(self._select_part)
+        self.sheets = SheetView()
+        self.sheets.partClicked.connect(self._select_part)
+
+        v3 = QWidget()
+        l3 = QVBoxLayout(v3)
+        l3.setContentsMargins(0, 0, 0, 0)
+        l3.setSpacing(0)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(10, 6, 10, 6)
+        for name, label in (("iso", "Iso"), ("front", "Front"), ("top", "Top"), ("right", "Right")):
+            b = QPushButton(label)
+            b.setFlat(True)
+            b.clicked.connect(lambda _=False, n=name: self.viewer.set_view(n))
+            bar.addWidget(b)
+        bar.addStretch(1)
+        self.chk_names = QCheckBox("Names")
+        self.chk_names.setChecked(True)
+        self.chk_names.toggled.connect(lambda v: (setattr(self.viewer, "show_labels", v), self.viewer.update()))
+        bar.addWidget(self.chk_names)
+        bar.addSpacing(12)
+        bar.addWidget(QLabel("Explode"))
+        self.explode = QSlider(Qt.Horizontal)
+        self.explode.setRange(0, 100)
+        self.explode.setFixedWidth(160)
+        self.explode.valueChanged.connect(lambda v: self.viewer.set_explode(v / 100))
+        bar.addWidget(self.explode)
+        barw = QWidget()
+        barw.setLayout(bar)
+        l3.addWidget(barw)
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setFrameShadow(QFrame.Plain)
+        line.setStyleSheet("color: palette(midlight);")
+        l3.addWidget(line)
+        l3.addWidget(self.viewer, 1)
+
+        self.center = QStackedWidget()
+        self.center.addWidget(v3)
+        self.center.addWidget(self.sheets)
+        self.welcome = self._welcome()
+        self.center.addWidget(self.welcome)
+        self.center.setCurrentWidget(self.welcome)
+        self.center.currentChanged.connect(self._center_changed)
+
+        self.panel = SettingsPanel()
+        self.panel.load(self.settings)
+        self.panel.changed.connect(self._settings_changed)
+
+        split = QSplitter(Qt.Horizontal)
+        split.addWidget(self.left)
+        split.addWidget(self.center)
+        split.addWidget(self.panel)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setStretchFactor(2, 0)
+        split.setSizes([420, 760, 330])
+        split.setChildrenCollapsible(False)
+        self.setCentralWidget(split)
+
+        sb = self.statusBar()
+        self.progress = QProgressBar()
+        self.progress.setFixedWidth(160)
+        self.progress.setRange(0, 100)
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        self.status_label = QLabel("")
+        sb.addWidget(self.status_label, 1)
+        sb.addPermanentWidget(self.progress)
+
+    def _table(self, headers):
+        t = QTableWidget(0, len(headers))
+        t.setHorizontalHeaderLabels(headers)
+        t.verticalHeader().hide()
+        t.setSelectionBehavior(QAbstractItemView.SelectRows)
+        t.setSelectionMode(QAbstractItemView.SingleSelection)
+        t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed |
+                          QAbstractItemView.SelectedClicked)
+        t.setAlternatingRowColors(True)
+        t.setShowGrid(False)
+        t.setWordWrap(False)
+        h = t.horizontalHeader()
+        h.setHighlightSections(False)
+        h.setSectionResizeMode(QHeaderView.ResizeToContents)
+        h.setStretchLastSection(False)
+        h.setSectionResizeMode(1 if headers[0] == "" else 0, QHeaderView.Stretch)
+        return t
+
+    def _welcome(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.addStretch(1)
+        title = QLabel("Drop a STEP file here")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet("font-size: 22px; font-weight: 600;")
+        sub = QLabel("Export your design from Shapr3D as STEP. Tabsmith finds the plates, adds finger joints, "
+                     "tabs and cross-halvings, and lays everything out flat for the laser cutter.")
+        sub.setWordWrap(True)
+        sub.setAlignment(Qt.AlignCenter)
+        sub.setMaximumWidth(520)
+        sub.setStyleSheet("color: palette(mid);")
+        row = QHBoxLayout()
+        row.addStretch(1)
+        b1 = QPushButton("Open STEP File…")
+        b1.setDefault(True)
+        b1.clicked.connect(self.open_dialog)
+        b2 = QPushButton("How to Model")
+        b2.clicked.connect(self.show_help)
+        row.addWidget(b1)
+        row.addWidget(b2)
+        row.addStretch(1)
+        lay.addWidget(title)
+        lay.addSpacing(6)
+        hl = QHBoxLayout()
+        hl.addStretch(1)
+        hl.addWidget(sub)
+        hl.addStretch(1)
+        lay.addLayout(hl)
+        lay.addSpacing(16)
+        lay.addLayout(row)
+        lay.addStretch(2)
+        return w
+
+    def _build_menus(self):
+        mb = self.menuBar()
+        m = mb.addMenu("&File")
+        m.addAction(self.act_open)
+        self.recent_menu = m.addMenu("Open Recent")
+        self._refresh_recent()
+        m.addAction(self.act_reload)
+        m.addAction(self.act_watch)
+        m.addSeparator()
+        m.addAction(self.act_export)
+        m.addAction(self.act_export_as)
+        m.addAction(self.act_autoexport)
+        m.addAction(self.act_reveal)
+        m = mb.addMenu("&Edit")
+        m.addAction(self.act_reset)
+        m.addAction(self.act_defaults)
+        m = mb.addMenu("&View")
+        m.addAction(self.act_3d)
+        m.addAction(self.act_2d)
+        m.addAction(self.act_fit)
+        m = mb.addMenu("&Help")
+        m.addAction(self.act_help)
+        about = QAction("About Tabsmith", self)
+        about.setMenuRole(QAction.AboutRole)
+        about.triggered.connect(lambda: QMessageBox.about(
+            self, "Tabsmith", f"<b>Tabsmith {__version__}</b><p>Finger joints and flat layouts for laser "
+                              "cutting, from STEP files.</p><p>Geometry by Open CASCADE.</p>"))
+        m.addAction(about)
+
+    # ------------------------------------------------------------------ files
+    def open_dialog(self):
+        start = os.path.dirname(self.path) if self.path else self.qs.value("lastdir", os.path.expanduser("~"))
+        p, _ = QFileDialog.getOpenFileName(self, "Open STEP File", start, STEP_FILTER)
+        if p:
+            self.open_file(p)
+
+    def open_file(self, path):
+        path = os.path.abspath(path)
+        if not os.path.exists(path):
+            QMessageBox.warning(self, "Tabsmith", f"File not found:\n{path}")
+            return
+        if self.watcher.files():
+            self.watcher.removePaths(self.watcher.files())
+        if self.watcher.directories():
+            self.watcher.removePaths(self.watcher.directories())
+        self.path = path
+        self.qs.setValue("lastdir", os.path.dirname(path))
+        self._add_recent(path)
+        sc = sidecar_path(path)
+        if os.path.exists(sc):
+            try:
+                self.settings = Settings.load(sc)
+            except Exception as e:
+                self._status(f"Could not read {os.path.basename(sc)}: {e}")
+                self.settings = self._default_settings()
+        else:
+            self.settings = self._default_settings()
+        self.panel.load(self.settings)
+        self.setWindowFilePath(path)
+        self.setWindowTitle(f"{os.path.basename(path)} — Tabsmith")
+        self._watch_toggled(self.act_watch.isChecked())
+        self._last_sig = self._sig()
+        self.payload = None
+        self._load()
+
+    def _load(self):
+        self._busy = True
+        self._update_enabled()
+        self.progress.show()
+        self.requestLoad.emit(self.path)
+
+    def reload(self):
+        if self.path:
+            self._load()
+
+    def _sig(self):
+        try:
+            st = os.stat(self.path)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def _watch_toggled(self, on):
+        self.qs.setValue("watch", on)
+        if not self.path:
+            return
+        if on:
+            self.watcher.addPath(self.path)
+            self.watcher.addPath(os.path.dirname(self.path))  # survives "save by replace"
+        else:
+            if self.watcher.files():
+                self.watcher.removePaths(self.watcher.files())
+            if self.watcher.directories():
+                self.watcher.removePaths(self.watcher.directories())
+
+    def _on_file_changed(self, *_):
+        if self.path and self.act_watch.isChecked():
+            self._reload_timer.start()
+
+    def _reload_if_stable(self):
+        sig = self._sig()
+        if sig is None:
+            self._reload_timer.start()  # file being replaced
+            return
+        if sig == self._last_sig:
+            return
+        if self._busy:
+            self._reload_timer.start()
+            return
+        # wait until the exporter has finished writing
+        import time
+        time.sleep(0.2)
+        if self._sig() != sig:
+            self._reload_timer.start()
+            return
+        self._last_sig = sig
+        if self.path not in self.watcher.files():
+            self.watcher.addPath(self.path)
+        self._status("File changed — reloading")
+        self._export_after_run = self.act_autoexport.isChecked()
+        self._load()
+
+    def _add_recent(self, path):
+        rec = [p for p in (self.qs.value("recent", []) or []) if p != path]
+        rec.insert(0, path)
+        self.qs.setValue("recent", rec[:10])
+        self._refresh_recent()
+
+    def _refresh_recent(self):
+        if not hasattr(self, "recent_menu"):
+            return
+        self.recent_menu.clear()
+        rec = self.qs.value("recent", []) or []
+        if isinstance(rec, str):
+            rec = [rec]
+        for p in rec:
+            a = self.recent_menu.addAction(os.path.basename(p))
+            a.setToolTip(p)
+            a.triggered.connect(lambda _=False, p=p: self.open_file(p))
+        self.recent_menu.setEnabled(bool(rec))
+
+    # drag & drop
+    def dragEnterEvent(self, e):
+        if any(u.toLocalFile().lower().endswith((".step", ".stp")) for u in e.mimeData().urls()):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        for u in e.mimeData().urls():
+            p = u.toLocalFile()
+            if p.lower().endswith((".step", ".stp")):
+                self.open_file(p)
+                break
+
+    # ------------------------------------------------------------------ running
+    def _settings_changed(self):
+        self.panel.apply(self.settings)
+        self._save_sidecar()
+        self._queue_run()
+
+    def _queue_run(self):
+        if not self.path:
+            return
+        self._run_timer.start()
+
+    def _start_run(self):
+        if self._busy:
+            self._pending = True
+            return
+        self._busy = True
+        self._pending = False
+        self.progress.show()
+        self.requestRun.emit(self.settings.to_dict())
+
+    def _on_loaded(self, path, n):
+        self._busy = False
+        self._status(f"Read {n} bodies from {os.path.basename(path)}")
+        self._start_run()
+
+    def _on_progress(self, msg, frac):
+        self.progress.setValue(int(frac * 100))
+        if msg:
+            self._status(msg + "…")
+
+    def _on_failed(self, msg):
+        self._busy = False
+        self._pending = False
+        self.progress.hide()
+        self._update_enabled()
+        self._status("Failed")
+        box = QMessageBox(QMessageBox.Warning, "Tabsmith", msg.split("\n\n")[0], parent=self)
+        if "\n\n" in msg:
+            box.setDetailedText(msg)
+        box.exec()
+
+    def _on_done(self, payload):
+        self._busy = False
+        self.payload = payload
+        self.progress.hide()
+        if self.center.currentWidget() is self.welcome:
+            self.center.setCurrentIndex(0)
+        self.viewer.set_parts(payload["meshes"])
+        self.sheets.set_sheets(payload["sheets"], self.settings)
+        self._fill_parts()
+        self._fill_joints()
+        self._fill_issues()
+        self._joint_selected()
+        n_sh = len(payload["sheets"])
+        kinds = {}
+        for j in payload["joints"]:
+            kinds[j["kind"]] = kinds.get(j["kind"], 0) + 1
+        ksum = ", ".join(f"{v} {KIND_NAMES.get(k, k).lower()}" for k, v in sorted(kinds.items()))
+        self._status(f"{len(payload['plates'])} parts · {len(payload['joints'])} joints"
+                     f"{' (' + ksum + ')' if ksum else ''} · {n_sh} sheet{'s' if n_sh != 1 else ''}")
+        self._update_enabled()
+        if self._pending:
+            self._start_run()
+        elif self._export_after_run:
+            self._export_after_run = False
+            self.export_quick()
+
+    def _update_enabled(self):
+        has = self.payload is not None
+        for a in (self.act_export, self.act_export_as, self.act_reveal, self.act_fit, self.act_reset):
+            a.setEnabled(has)
+        self.act_reload.setEnabled(bool(self.path))
+
+    def _status(self, msg):
+        self.status_label.setText(msg)
+
+    # ------------------------------------------------------------------ tables
+    def _fill_parts(self):
+        t = self.parts_table
+        t.blockSignals(True)
+        t.setRowCount(0)
+        prio = self.settings.corner_owner == "priority"
+        t.setColumnHidden(5, not prio)
+        for row, p in enumerate(self.payload["plates"]):
+            t.insertRow(row)
+            po = self.settings.part(p["name"])
+            chk = QTableWidgetItem()
+            chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            chk.setCheckState(Qt.Checked if po.include else Qt.Unchecked)
+            chk.setToolTip("Include in the cut files")
+            t.setItem(row, 0, chk)
+            name = QTableWidgetItem(p["name"])
+            name.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            name.setData(Qt.UserRole, p["index"])
+            if p["warnings"]:
+                name.setText("⚠︎ " + p["name"])
+                name.setToolTip("\n".join(p["warnings"]))
+            t.setItem(row, 1, name)
+            th = QTableWidgetItem(f"{p['thickness']:g}")
+            th.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            th.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            t.setItem(row, 2, th)
+            sz = p["size"]
+            si = QTableWidgetItem(f"{sz[0]:.0f} × {sz[1]:.0f}" if sz else "–")
+            si.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            si.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            t.setItem(row, 3, si)
+            q = QTableWidgetItem()
+            q.setData(Qt.EditRole, po.quantity)
+            q.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            t.setItem(row, 4, q)
+            pr = QTableWidgetItem()
+            pr.setData(Qt.EditRole, po.priority)
+            pr.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            t.setItem(row, 5, pr)
+        t.blockSignals(False)
+        self._sync_part_selection()
+
+    def _part_item_changed(self, item):
+        row = item.row()
+        name = self.payload["plates"][row]["name"]
+        po = self.settings.part_overrides.get(name) or PartOverride()
+        if item.column() == 0:
+            po.include = item.checkState() == Qt.Checked
+        elif item.column() == 4:
+            po.quantity = max(1, int(item.data(Qt.EditRole) or 1))
+        elif item.column() == 5:
+            po.priority = int(item.data(Qt.EditRole) or 0)
+        else:
+            return
+        self.settings.part_overrides[name] = po
+        self._save_sidecar()
+        self._queue_run()
+
+    def _fill_joints(self):
+        t = self.joints_table
+        t.blockSignals(True)
+        t.setRowCount(0)
+        for row, j in enumerate(self.payload["joints"]):
+            t.insertRow(row)
+            ov = self.settings.joint(j["key"])
+            name = QTableWidgetItem(f"{j['name_a']} ↔ {j['name_b']}" + (
+                f"  {j['key'].split('#')[1]}" if "#" in j["key"] else ""))
+            name.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            name.setData(Qt.UserRole, j["key"])
+            if j["notes"]:
+                name.setText("⚠︎ " + name.text())
+                name.setToolTip("\n".join(j["notes"]))
+            t.setItem(row, 0, name)
+            combo = QComboBox()
+            for data, text in KIND_ITEMS:
+                label = f"Auto \u00b7 {KIND_NAMES[j['auto_kind']].lower()}" if data == "auto" else text
+                combo.addItem(label, data)
+            combo.setCurrentIndex(max(0, combo.findData(ov.kind)))
+            combo.currentIndexChanged.connect(lambda _i, k=j["key"], c=combo: self._joint_kind(k, c.currentData()))
+            t.setCellWidget(row, 1, combo)
+            cnt = QTableWidgetItem()
+            cnt.setData(Qt.EditRole, ov.count if ov.count else j["count"])
+            cnt.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            cnt.setToolTip("Number of segments along the edge (double-click to change; 0 = automatic)")
+            if not ov.count:
+                f = cnt.font()
+                f.setItalic(True)
+                cnt.setFont(f)
+            t.setItem(row, 2, cnt)
+            flip = QTableWidgetItem()
+            flip.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            flip.setCheckState(Qt.Checked if ov.flip else Qt.Unchecked)
+            flip.setToolTip("Swap which part gets the fingers / which way the halving slots go")
+            t.setItem(row, 3, flip)
+            ln = QTableWidgetItem(f"{j['length']:.1f}")
+            ln.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            ln.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            t.setItem(row, 4, ln)
+        t.blockSignals(False)
+        if self._selected_joint:
+            for row in range(t.rowCount()):
+                if t.item(row, 0).data(Qt.UserRole) == self._selected_joint:
+                    t.blockSignals(True)
+                    t.selectRow(row)
+                    t.blockSignals(False)
+
+    def _ov(self, key) -> JointOverride:
+        ov = self.settings.joint_overrides.get(key)
+        if ov is None:
+            ov = JointOverride()
+            self.settings.joint_overrides[key] = ov
+        return ov
+
+    def _joint_kind(self, key, kind):
+        self._ov(key).kind = kind
+        self._ov(key).count = 0
+        self._save_sidecar()
+        self._queue_run()
+
+    def _joint_item_changed(self, item):
+        key = self.joints_table.item(item.row(), 0).data(Qt.UserRole)
+        j = next(j for j in self.payload["joints"] if j["key"] == key)
+        if item.column() == 2:
+            v = int(item.data(Qt.EditRole) or 0)
+            self._ov(key).count = 0 if v == j["count"] and not self.settings.joint(key).count else max(0, v)
+        elif item.column() == 3:
+            self._ov(key).flip = item.checkState() == Qt.Checked
+        else:
+            return
+        self._save_sidecar()
+        self._queue_run()
+
+    def _joint_selected(self):
+        if not self.payload:
+            return
+        rows = self.joints_table.selectionModel().selectedRows()
+        regions = []
+        self._selected_joint = None
+        if rows:
+            key = self.joints_table.item(rows[0].row(), 0).data(Qt.UserRole)
+            self._selected_joint = key
+            j = next((j for j in self.payload["joints"] if j["key"] == key), None)
+            if j:
+                regions.append((self.payload["joint_meshes"][key], (j["a"], j["b"])))
+        self.viewer.set_highlight(regions)
+
+    def _part_selected(self):
+        rows = self.parts_table.selectionModel().selectedRows()
+        idx = self.parts_table.item(rows[0].row(), 1).data(Qt.UserRole) if rows else -1
+        self.viewer.set_selected(idx)
+        self.sheets.set_selected(idx)
+
+    def _select_part(self, idx):
+        self.viewer.set_selected(idx)
+        self.sheets.set_selected(idx)
+        self._sync_part_selection(idx)
+
+    def _sync_part_selection(self, idx=None):
+        if idx is None:
+            idx = self.viewer.selected
+        t = self.parts_table
+        t.blockSignals(True)
+        t.clearSelection()
+        for row in range(t.rowCount()):
+            if t.item(row, 1).data(Qt.UserRole) == idx:
+                t.selectRow(row)
+        t.blockSignals(False)
+
+    def _fill_issues(self):
+        self.issues.clear()
+        ws = self.payload["warnings"]
+        for w in ws:
+            QListWidgetItem("⚠︎  " + w, self.issues)
+        if not ws:
+            it = QListWidgetItem("No issues found.", self.issues)
+            it.setFlags(Qt.NoItemFlags)
+        self.left.setTabText(2, f"Issues ({len(ws)})" if ws else "Issues")
+
+    def _center_changed(self, i):
+        if i == 0:
+            self.act_3d.setChecked(True)
+        elif i == 1:
+            self.act_2d.setChecked(True)
+
+    # ------------------------------------------------------------------ export
+    def _out_base(self):
+        saved = self.settings_out_base()
+        if saved:
+            return saved
+        return os.path.splitext(self.path)[0] + "_cut"
+
+    def settings_out_base(self):
+        return self.qs.value(f"out/{self.path}", "")
+
+    def export_quick(self):
+        if not self.payload:
+            return
+        self._write(self._out_base())
+
+    def export_as(self):
+        if not self.payload:
+            return
+        fmt = self.settings.output_format
+        ext = "dxf" if fmt == "dxf" else "svg"
+        p, _ = QFileDialog.getSaveFileName(self, "Export Cut Files", self._out_base() + "." + ext,
+                                           "SVG (*.svg);;DXF (*.dxf)")
+        if p:
+            base = os.path.splitext(p)[0]
+            self.qs.setValue(f"out/{self.path}", base)
+            self._write(base)
+
+    def _write(self, base):
+        try:
+            files = export_all(self.payload["sheets"], base, self.settings)
+        except Exception as e:
+            QMessageBox.warning(self, "Export failed", str(e))
+            return
+        self._last_export = files
+        names = ", ".join(os.path.basename(f) for f in files)
+        self._status(f"Exported {names}")
+
+    def reveal(self):
+        files = getattr(self, "_last_export", None)
+        target = files[0] if files else self.path
+        if not target:
+            return
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", target])
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(target)))
+
+    # ------------------------------------------------------------------ misc
+    def _save_sidecar(self):
+        if not self.path:
+            return
+        try:
+            self.settings.save(sidecar_path(self.path))
+        except OSError as e:
+            self._status(f"Could not save settings: {e}")
+
+    def save_defaults(self):
+        import json
+        d = self.settings.to_dict()
+        d["joint_overrides"], d["part_overrides"] = {}, {}
+        self.qs.setValue("defaults", json.dumps(d))
+        self._status("Saved as default settings for new files")
+
+    def reset_overrides(self):
+        self.settings.joint_overrides = {}
+        self._save_sidecar()
+        self._queue_run()
+
+    def show_help(self):
+        QMessageBox.information(self, "How to Model", HELP_TEXT)
+
+    def closeEvent(self, e):
+        self.thread.quit()
+        self.thread.wait(3000)
+        super().closeEvent(e)

@@ -1,0 +1,71 @@
+"""Background worker: all OpenCascade work happens off the UI thread."""
+from __future__ import annotations
+
+import traceback
+
+from PySide6.QtCore import QObject, Signal, Slot
+
+from ..layout import normalise
+from ..mesh import tessellate
+from ..pipeline import Pipeline
+from ..settings import Settings
+
+
+class Worker(QObject):
+    loaded = Signal(str, int)          # path, number of solids
+    progress = Signal(str, float)
+    done = Signal(object)              # payload dict
+    failed = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.pipeline = Pipeline()
+        self._mesh_key = None
+        self._meshes = None
+        self._joint_meshes = None
+
+    @Slot(str)
+    def load(self, path):
+        try:
+            self.progress.emit("Reading STEP file", 0.02)
+            self.pipeline.load(path)
+            self._mesh_key = None
+            self.loaded.emit(path, len(self.pipeline.solids))
+        except Exception as e:
+            self.failed.emit(f"Could not read {path}:\n{e}")
+
+    @Slot(object)
+    def run(self, settings_dict):
+        try:
+            s = Settings.from_dict(settings_dict)
+            res = self.pipeline.run(s, lambda m, f: self.progress.emit(m, f))
+            key = self.pipeline.joint_version
+            if key != self._mesh_key or self._meshes is None:
+                self.progress.emit("Building preview", 0.97)
+                self._meshes = [(p.name, tessellate(p.shape)) for p in res.plates]
+                self._joint_meshes = {j.key: tessellate(j.region) for j in res.joints}
+                self._mesh_key = key
+            sizes = {}
+            for part in res.parts:
+                if part.outer:
+                    _, _, w, h = normalise(part)
+                    sizes[part.plate_index] = (w, h)
+            payload = {
+                "path": res.path,
+                "plates": [{"index": p.index, "name": p.name, "thickness": p.thickness,
+                            "size": sizes.get(p.index), "warnings": list(p.warnings)} for p in res.plates],
+                "skipped": list(res.skipped),
+                "joints": [{"key": j.key, "a": j.a, "b": j.b, "kind": j.kind, "auto_kind": j.auto_kind,
+                            "count": len(j.segments), "length": j.length, "notes": list(j.notes),
+                            "name_a": res.plates[j.a].name, "name_b": res.plates[j.b].name}
+                           for j in res.joints],
+                "meshes": self._meshes,
+                "joint_meshes": self._joint_meshes,
+                "sheets": res.sheets,
+                "warnings": self.pipeline.all_warnings(),
+                "settings": settings_dict,
+            }
+            self.progress.emit("", 1.0)
+            self.done.emit(payload)
+        except Exception as e:
+            self.failed.emit(f"{e}\n\n{traceback.format_exc()}")

@@ -1,0 +1,126 @@
+"""Sample designs used by the tests and to try the app (python -m tests.models)."""
+from __future__ import annotations
+
+import os
+import sys
+
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tabsmith.occ import edges  # noqa: E402
+from tabsmith.stepio import write_step  # noqa: E402
+
+
+def box(x0, y0, z0, x1, y1, z1):
+    return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+
+def hole(shape, x, y, z, r, axis, length):
+    d = {"x": gp_Dir(1, 0, 0), "y": gp_Dir(0, 1, 0), "z": gp_Dir(0, 0, 1)}[axis]
+    cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, z), d), r, length).Shape()
+    return BRepAlgoAPI_Cut(shape, cyl).Shape()
+
+
+def butt_box(W=200, D=150, H=100, t=3):
+    """Open box modelled the Shapr3D way: plates stop at each other's faces."""
+    return [
+        ("Bottom", box(0, 0, 0, W, D, t)),
+        ("Front", hole(box(0, 0, t, W, t, H), W / 2, -1, H - 20, 12, "y", t + 2)),  # finger hole
+        ("Back", box(0, D - t, t, W, D, H)),
+        ("Left", box(0, t, t, t, D - t, H)),
+        ("Right", box(W - t, t, t, W, D - t, H)),
+    ]
+
+
+def overlap_box(W=160, D=120, H=90, t=4):
+    """Closed box where every plate runs to the outer edge (three-way corners)."""
+    return [
+        ("Bottom", box(0, 0, 0, W, D, t)),
+        ("Lid", box(0, 0, H - t, W, D, H)),
+        ("Front", box(0, 0, 0, W, t, H)),
+        ("Back", box(0, D - t, 0, W, D, H)),
+        ("Left", box(0, 0, 0, t, D, H)),
+        ("Right", box(W - t, 0, 0, W, D, H)),
+    ]
+
+
+def shelf(W=400, D=200, H=500, t=6):
+    """Shelf: sides, top, bottom, a fixed middle shelf (T-joints into the
+    sides), a vertical divider (T-joints) and a back panel."""
+    parts = [
+        ("Side L", box(0, 0, 0, t, D, H)),
+        ("Side R", box(W - t, 0, 0, W, D, H)),
+        ("Top", box(t, 0, H - t, W - t, D, H)),
+        ("Bottom", box(t, 0, 0, W - t, D, t)),
+        ("Shelf", box(t, 0, 240, W - t, D - t, 240 + t)),
+        ("Divider", box(W / 2 - t / 2, 0, t, W / 2 + t / 2, D - t, 240)),
+        ("Back", box(t, D - t, t, W - t, D, H - t)),
+    ]
+    # rounded front corners on the sides, to test arcs
+    out = []
+    for name, s in parts:
+        if name.startswith("Side"):
+            mk = BRepFilletAPI_MakeFillet(s)
+            for e in edges(s):
+                from OCP.BRepAdaptor import BRepAdaptor_Curve
+                c = BRepAdaptor_Curve(e)
+                a, b = c.Value(c.FirstParameter()), c.Value(c.LastParameter())
+                if abs(a.Y()) < 1e-6 and abs(b.Y()) < 1e-6 and abs(a.Z() - b.Z()) < 1e-6 and a.Z() > H - 1:
+                    pass
+                # vertical-in-x edges at the top front corner: along X, at y=0, z=H
+                if abs(a.X() - b.X()) > 1e-6 and abs(a.Y()) < 1e-6 and abs(b.Y()) < 1e-6 \
+                        and abs(a.Z() - H) < 1e-6 and abs(b.Z() - H) < 1e-6:
+                    mk.Add(20.0, e)
+            s = mk.Shape()
+        out.append((name, s))
+    return out
+
+
+def egg_crate(W=240, D=180, H=60, t=3, nx=3, ny=2):
+    """Grid of crossing plates: every crossing is a cross-halving joint."""
+    parts = []
+    for i in range(nx):
+        x = W * (i + 1) / (nx + 1)
+        parts.append((f"Long {i+1}", box(x - t / 2, 0, 0, x + t / 2, D, H)))
+    for j in range(ny):
+        y = D * (j + 1) / (ny + 1)
+        parts.append((f"Cross {j+1}", box(0, y - t / 2, 0, W, y + t / 2, H)))
+    return parts
+
+
+def tray_with_dividers(W=300, D=200, H=70, t=3):
+    """Butt-modelled tray whose dividers cross each other (halving) and meet the
+    walls (tabs through slots) and the bottom (tabs)."""
+    parts = butt_box(W, D, H, t)
+    parts = [p for p in parts if p[0] != "Front"] + [("Front", box(0, 0, t, W, t, H))]
+    parts.append(("Divider X", box(t, D / 2 - t / 2, t, W - t, D / 2 + t / 2, H - 15)))
+    parts.append(("Divider Y", box(W / 2 - t / 2, t, t, W / 2 + t / 2, D - t, H - 15)))
+    return parts
+
+
+MODELS = {
+    "butt_box": butt_box,
+    "overlap_box": overlap_box,
+    "shelf": shelf,
+    "egg_crate": egg_crate,
+    "tray": tray_with_dividers,
+}
+
+
+def write_all(folder):
+    os.makedirs(folder, exist_ok=True)
+    paths = {}
+    for name, fn in MODELS.items():
+        p = os.path.join(folder, f"{name}.step")
+        write_step(fn(), p)
+        paths[name] = p
+    return paths
+
+
+if __name__ == "__main__":
+    out = sys.argv[1] if len(sys.argv) > 1 else "examples"
+    for k, v in write_all(out).items():
+        print(v)

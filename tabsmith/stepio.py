@@ -1,0 +1,141 @@
+"""STEP import (keeping body / component names) and export."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from OCP.IFSelect import IFSelect_RetDone
+from OCP.STEPCAFControl import STEPCAFControl_Reader, STEPCAFControl_Writer
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader
+from OCP.TCollection import TCollection_ExtendedString
+from OCP.TDataStd import TDataStd_Name
+from OCP.TDF import TDF_Label
+try:  # OCCT 7.x
+    from OCP.TDF import TDF_LabelSequence
+except ImportError:  # OCCT 8.x
+    from OCP.collections import Sequence_TDF_Label as TDF_LabelSequence
+from OCP.TDocStd import TDocStd_Document
+from OCP.TopLoc import TopLoc_Location
+from OCP.XCAFDoc import XCAFDoc_DocumentTool
+
+from .occ import _static, solids
+
+_shape_tool = _static(XCAFDoc_DocumentTool, "ShapeTool")
+_name_id = _static(TDataStd_Name, "GetID")
+
+
+@dataclass
+class NamedSolid:
+    name: str
+    shape: object  # TopoDS_Solid in world coordinates
+
+
+def _label_name(label) -> str:
+    attr = TDataStd_Name()
+    if label.FindAttribute(_name_id(), attr):
+        s = attr.Get()
+        try:
+            return s.ToExtString()
+        except Exception:  # pragma: no cover - binding differences
+            return str(s)
+    return ""
+
+
+def read_step(path: str) -> list[NamedSolid]:
+    """Read every solid in a STEP file, with the most specific name available."""
+    try:
+        return _read_xcaf(path)
+    except Exception:
+        return _read_plain(path)
+
+
+def _read_plain(path):
+    r = STEPControl_Reader()
+    if r.ReadFile(path) != IFSelect_RetDone:
+        raise IOError(f"Could not read STEP file: {path}")
+    r.TransferRoots()
+    shape = r.OneShape()
+    return [NamedSolid(f"Part {i+1}", s) for i, s in enumerate(solids(shape))]
+
+
+def _read_xcaf(path):
+    doc = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
+    r = STEPCAFControl_Reader()
+    r.SetNameMode(True)
+    r.SetColorMode(False)
+    r.SetLayerMode(False)
+    if r.ReadFile(path) != IFSelect_RetDone:
+        raise IOError(f"Could not read STEP file: {path}")
+    if not r.Transfer(doc):
+        raise IOError("STEP transfer failed")
+    st = _shape_tool(doc.Main())
+
+    get_shape = _static(type(st), "GetShape")
+    is_assembly = _static(type(st), "IsAssembly")
+    get_components = _static(type(st), "GetComponents")
+    is_reference = _static(type(st), "IsReference")
+    get_referred = _static(type(st), "GetReferredShape")
+    get_location = _static(type(st), "GetLocation")
+
+    out: list[NamedSolid] = []
+
+    def walk(label, loc: TopLoc_Location, inherited: str):
+        name = _label_name(label) or inherited
+        if is_reference(label):
+            ref = TDF_Label()
+            get_referred(label, ref)
+            # instance name wins if it is meaningful, else the product name
+            ref_name = _label_name(ref)
+            inst = _label_name(label)
+            nm = inst if inst and not inst.startswith("=>") else (ref_name or inherited)
+            walk(ref, loc.Multiplied(get_location(label)), nm)
+            return
+        if is_assembly(label):
+            comps = TDF_LabelSequence()
+            get_components(label, comps, False)
+            for i in range(1, comps.Length() + 1):
+                walk(comps.Value(i), loc, name)
+            return
+        shape = get_shape(label)
+        if shape.IsNull():
+            return
+        shape = shape.Moved(loc)
+        ss = solids(shape)
+        for i, s in enumerate(ss):
+            nm = name or "Part"
+            if len(ss) > 1:
+                nm = f"{nm} ({i+1})"
+            out.append(NamedSolid(nm, s))
+
+    free = TDF_LabelSequence()
+    st.GetFreeShapes(free)
+    for i in range(1, free.Length() + 1):
+        walk(free.Value(i), TopLoc_Location(), "")
+
+    if not out:
+        return _read_plain(path)
+    # make names unique and non-empty
+    seen: dict[str, int] = {}
+    for idx, ns in enumerate(out):
+        base = ns.name.strip() or f"Part {idx+1}"
+        if base in seen:
+            seen[base] += 1
+            ns.name = f"{base} #{seen[base]}"
+        else:
+            seen[base] = 1
+            ns.name = base
+    return out
+
+
+def write_step(parts: list[tuple[str, object]], path: str):
+    """Write named shapes as separate products (used by tests and 'export 3D')."""
+    doc = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
+    st = _shape_tool(doc.Main())
+    set_name = _static(TDataStd_Name, "Set")
+    for name, shape in parts:
+        lab = st.AddShape(shape, False)
+        set_name(lab, TCollection_ExtendedString(name))
+    w = STEPCAFControl_Writer()
+    w.SetNameMode(True)
+    w.Transfer(doc, STEPControl_AsIs)
+    if w.Write(path) != IFSelect_RetDone:
+        raise IOError(f"Could not write {path}")

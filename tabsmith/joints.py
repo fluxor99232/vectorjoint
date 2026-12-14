@@ -1,0 +1,485 @@
+"""Joint detection and generation.
+
+Model rule: where two plates meet they either overlap (both run to the outer
+edge, like Onshape's Laser Joint) or touch (one plate stops at the face of the
+other, which is how most people model in Shapr3D). Touching joints are first
+turned into overlapping ones by extending the plate that stops.
+
+Every region of space that belongs to two or more plates is then given to
+exactly one of them:
+
+* a region shared by 3+ plates (a box corner) goes to one "corner owner";
+* the remaining two-plate region of each joint is cut into segments along the
+  joint line and the segments alternate between the two plates.
+
+Whether a joint becomes finger joint, tab-and-slot or cross-halving depends on
+whether each plate has material on one side of the overlap (its edge is in the
+joint) or on both sides (the other plate goes through it).
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .occ import (
+    bbox,
+    bbox_overlap,
+    centroid,
+    common,
+    cut_many,
+    faces,
+    fuse_many,
+    oriented_box,
+    plane_of,
+    point_in_solid,
+    prism,
+    solids,
+    unify,
+    unit,
+    volume,
+)
+from .plates import Plate
+from .settings import JointOverride, Settings
+
+from OCP.TopAbs import TopAbs_VERTEX
+from OCP.TopExp import TopExp_Explorer
+from OCP.BRep import BRep_Tool
+from .occ import _static
+from OCP.TopoDS import TopoDS
+
+_to_vertex = _static(TopoDS, "Vertex")
+_pnt = _static(BRep_Tool, "Pnt")
+
+MIN_VOL = 1e-3   # mm^3
+
+KINDS = ("fingers", "tabs", "halving", "butt", "none")
+
+
+def vertices(shape) -> np.ndarray:
+    pts = []
+    exp = TopExp_Explorer(shape, TopAbs_VERTEX)
+    while exp.More():
+        p = _pnt(_to_vertex(exp.Current()))
+        pts.append((p.X(), p.Y(), p.Z()))
+        exp.Next()
+    return np.array(pts) if pts else np.zeros((0, 3))
+
+
+@dataclass
+class Segment:
+    s0: float
+    s1: float
+    owner: int   # plate index that keeps this piece
+
+
+@dataclass
+class Joint:
+    key: str
+    a: int
+    b: int
+    region: object                 # the two-plate overlap (solid)
+    direction: np.ndarray          # unit vector along the joint line
+    s0: float
+    s1: float
+    center: np.ndarray
+    edge_a: bool                   # plate a has its edge in the joint
+    edge_b: bool
+    auto_kind: str
+    kind: str = ""
+    segments: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
+    end_owner: tuple = (None, None)   # corner owner constraint at s0 / s1 (plate index or None)
+    open_a: tuple = (True, True)       # plate a has no material beyond s0 / s1
+    open_b: tuple = (True, True)
+
+    @property
+    def length(self) -> float:
+        return self.s1 - self.s0
+
+    def describe(self, plates) -> str:
+        return f"{plates[self.a].name} ↔ {plates[self.b].name}"
+
+
+@dataclass
+class Corner:
+    plates: frozenset
+    region: object
+    owner: int
+    center: np.ndarray
+
+
+@dataclass
+class JointResult:
+    joints: list
+    corners: list
+    warnings: list
+    info: list = field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# 1. butt joints -> overlapping joints
+
+def extend_butt_joints(plates: list[Plate], tol: float = 0.02) -> list[str]:
+    msgs = []
+    for A in plates:
+        pieces = []
+        boxA = bbox(A.original)
+        for B in plates:
+            if B is A or A.parallel_to(B):
+                continue
+            if not bbox_overlap(boxA, bbox(B.original), tol=max(B.thickness, 0.5)):
+                continue
+            for f in faces(A.original):
+                pl = plane_of(f)
+                if pl is None:
+                    continue
+                o, nf = pl
+                dot = float(np.dot(nf, B.normal))
+                if abs(abs(dot) - 1) > 1e-4:
+                    continue
+                off = float(np.dot(B.normal, o))
+                # face touches B's bottom plane from below, pointing up into B
+                if dot > 0 and abs(off - B.bottom) < tol:
+                    vec = nf * B.thickness
+                elif dot < 0 and abs(off - B.top) < tol:
+                    vec = nf * B.thickness
+                else:
+                    continue
+                piece = common(prism(f, vec), B.original)
+                if volume(piece) > MIN_VOL:
+                    pieces.append(piece)
+                    msgs.append(f"extended '{A.name}' into '{B.name}'")
+        if pieces:
+            try:
+                A.extended = unify(fuse_many([A.original] + pieces))
+                ss = solids(A.extended)
+                if len(ss) == 1:
+                    A.extended = ss[0]
+            except Exception as e:  # pragma: no cover
+                A.warnings.append(f"could not extend butt joints: {e}")
+                A.extended = A.original
+        else:
+            A.extended = A.original
+    return msgs
+
+
+# ---------------------------------------------------------------------------
+# 2. overlap analysis
+
+def _corner_owner(group, plates: list[Plate], settings: Settings) -> int:
+    def key(i):
+        p = plates[i]
+        pr = settings.part(p.name).priority if settings.corner_owner == "priority" else 0
+        return (pr, round(p.face_area, 1), -i)
+    return max(group, key=key)
+
+
+def find_joints(plates: list[Plate], settings: Settings) -> JointResult:
+    warnings: list[str] = []
+    shapes = {p.index: p.extended for p in plates}
+    boxes = {p.index: bbox(shapes[p.index]) for p in plates}
+    raw_pairs = []   # (i, j, piece)
+
+    n = len(plates)
+    for ii in range(n):
+        for jj in range(ii + 1, n):
+            A, B = plates[ii], plates[jj]
+            if not bbox_overlap(boxes[A.index], boxes[B.index]):
+                continue
+            inter = common(shapes[A.index], shapes[B.index])
+            pieces = [s for s in solids(inter) if volume(s) > MIN_VOL]
+            if not pieces:
+                continue
+            if A.parallel_to(B):
+                warnings.append(f"'{A.name}' and '{B.name}' are parallel and overlap - "
+                                "they will both be cut as drawn")
+                continue
+            for pc in pieces:
+                raw_pairs.append((A.index, B.index, pc))
+
+    # 3+-plate regions
+    corners: list[Corner] = []
+    cores = []
+    for i, j, pc in raw_pairs:
+        others = []
+        pbox = bbox(pc)
+        for p in plates:
+            if p.index in (i, j) or not bbox_overlap(pbox, boxes[p.index]):
+                continue
+            c = common(pc, shapes[p.index])
+            if volume(c) > MIN_VOL:
+                others.append(p.index)
+                for cs in solids(c):
+                    if volume(cs) <= MIN_VOL:
+                        continue
+                    group = frozenset((i, j, p.index))
+                    cen = centroid(cs)
+                    if not any(k.plates == group and np.linalg.norm(k.center - cen) < 1e-3 for k in corners):
+                        corners.append(Corner(group, cs, _corner_owner(group, plates, settings), cen))
+        core = cut_many(pc, [shapes[k] for k in others]) if others else pc
+        for cs in solids(core):
+            if volume(cs) > MIN_VOL:
+                cores.append((i, j, cs))
+
+    # merge corner regions shared by 4+ plates is not needed: each triple keeps one owner,
+    # and overlapping corner regions with different owners are reconciled when applying.
+
+    joints = []
+    counts: dict[tuple, int] = {}
+    for i, j, core in cores:
+        counts[(i, j)] = counts.get((i, j), 0) + 1
+    seen: dict[tuple, int] = {}
+    for i, j, core in cores:
+        A, B = plates[i], plates[j]
+        seen[(i, j)] = seen.get((i, j), 0) + 1
+        names = sorted([A.name, B.name])
+        key = f"{names[0]} | {names[1]}"
+        if counts[(i, j)] > 1:
+            key += f" #{seen[(i, j)]}"
+        jt = _analyse(key, A, B, core, shapes, plates, corners)
+        joints.append(jt)
+    return JointResult(joints, corners, warnings)
+
+
+def _analyse(key, A: Plate, B: Plate, core, shapes, plates, corners) -> Joint:
+    d = unit(np.cross(A.normal, B.normal))
+    vs = vertices(core)
+    proj = vs @ d
+    s0, s1 = float(proj.min()), float(proj.max())
+    c = centroid(core)
+    c = c + d * ((s0 + s1) / 2 - float(c @ d))
+    notes = []
+
+    def across_extent(u):
+        pu = vs @ u
+        return float(pu.min()), float(pu.max())
+
+    def is_edge(P: Plate):
+        u = unit(np.cross(P.normal, d))
+        lo, hi = across_extent(u)
+        eps = min(0.5, P.thickness / 2, max((s1 - s0) / 4, 0.05))
+        inside_both = 0
+        tries = 0
+        for f in (0.2, 0.5, 0.8):
+            base = c + d * ((s0 + (s1 - s0) * f) - float(c @ d))
+            cu = float(base @ u)
+            p_lo = base + u * (lo - eps - cu)
+            p_hi = base + u * (hi + eps - cu)
+            tries += 1
+            if point_in_solid(shapes[P.index], p_lo) and point_in_solid(shapes[P.index], p_hi):
+                inside_both += 1
+        return inside_both * 2 <= tries   # edge-type if material on one side only
+
+    edge_a = is_edge(A)
+    edge_b = is_edge(B)
+
+    # what is beyond each end of the joint line
+    eps = 0.3
+    ends = []
+    for s, sign in ((s0, -1), (s1, 1)):
+        p = c + d * (s + sign * eps - float(c @ d))
+        in_a = point_in_solid(shapes[A.index], p)
+        in_b = point_in_solid(shapes[B.index], p)
+        owner = None
+        for k in corners:
+            if A.index in k.plates and B.index in k.plates and point_in_solid(k.region, p):
+                owner = k.owner
+        if owner is not None:
+            # material in a shared corner only stays with its owner
+            in_a, in_b = owner == A.index, owner == B.index
+        ends.append((in_a, in_b, owner))
+
+    # sanity: overlap should go through both plates
+    for P in (A, B):
+        lo, hi = across_extent(P.normal)
+        if abs((hi - lo) - P.thickness) > 0.05 and abs(float(np.dot(A.normal, B.normal))) < 1e-3:
+            notes.append(f"'{P.name}' is only partly overlapped ({hi - lo:.2f} of {P.thickness:g} mm) - "
+                         "a blind joint can't be laser cut")
+    if abs(float(np.dot(A.normal, B.normal))) > 1e-3:
+        ang = math.degrees(math.acos(min(1, abs(float(np.dot(A.normal, B.normal))))))
+        notes.append(f"plates meet at {ang:.1f}°, not 90° - edges are cut square")
+
+    if edge_a and edge_b:
+        kind = "fingers"
+    elif edge_a or edge_b:
+        kind = "tabs"
+    else:
+        kind = "halving"
+
+    return Joint(key=key, a=A.index, b=B.index, region=core, direction=d, s0=s0, s1=s1, center=c,
+                 edge_a=edge_a, edge_b=edge_b, auto_kind=kind, notes=notes,
+                 end_owner=(ends[0][2], ends[1][2]),
+                 open_a=(not ends[0][0], not ends[1][0]), open_b=(not ends[0][1], not ends[1][1]))
+
+
+
+# ---------------------------------------------------------------------------
+# 3. segmentation
+
+def _pattern(n: int, first: int, other: int):
+    return [first if k % 2 == 0 else other for k in range(n)]
+
+
+def segment_joint(jt: Joint, plates: list[Plate], settings: Settings) -> None:
+    ov: JointOverride = settings.joint(jt.key)
+    kind = jt.auto_kind if ov.kind == "auto" else ov.kind
+    jt.kind = kind
+    a, b = jt.a, jt.b
+    L = jt.length
+    tmin = min(plates[a].thickness, plates[b].thickness)
+    tmax = max(plates[a].thickness, plates[b].thickness)
+    jt.segments = []
+
+    if kind == "none":
+        return
+
+    if kind == "butt":
+        # whole overlap to one plate: the one that is pierced (T) or the larger one
+        if jt.edge_a and not jt.edge_b:
+            owner = b
+        elif jt.edge_b and not jt.edge_a:
+            owner = a
+        else:
+            owner = max((a, b), key=lambda i: plates[i].face_area)
+        if ov.flip:
+            owner = b if owner == a else a
+        jt.segments = [Segment(jt.s0, jt.s1, owner)]
+        return
+
+    if kind == "halving":
+        split = ov.halving_split if ov.halving_split != 0.5 else settings.halving_split
+        m = jt.s0 + L * min(0.95, max(0.05, split))
+        # option A: b slotted from s0, a slotted from s1
+        okA = jt.open_b[0] and jt.open_a[1]
+        okB = jt.open_a[0] and jt.open_b[1]
+        useA = okA or not okB
+        if not okA and not okB:
+            jt.notes.append("neither plate can slide in from an edge here - check the slots")
+        if ov.flip:
+            useA = not useA
+        if useA:
+            jt.segments = [Segment(jt.s0, m, a), Segment(m, jt.s1, b)]
+        else:
+            jt.segments = [Segment(jt.s0, m, b), Segment(m, jt.s1, a)]
+        return
+
+    # fingers / tabs ---------------------------------------------------
+    if kind == "tabs":
+        tab_plate = a if (jt.edge_a and not jt.edge_b) else b if (jt.edge_b and not jt.edge_a) else \
+            min((a, b), key=lambda i: plates[i].face_area)
+        slot_plate = b if tab_plate == a else a
+        w = settings.tab_for(tmax)
+    else:
+        tab_plate = slot_plate = None
+        w = settings.finger_for(tmax)
+
+    c0, c1 = jt.end_owner
+    c0 = c0 if c0 in (a, b) else None
+    c1 = c1 if c1 in (a, b) else None
+
+    min_seg = max(2.0, 0.8 * tmin)
+    if ov.count > 0:
+        nseg = ov.count
+    else:
+        nseg = max(1, round(L / w))
+        nseg = max(nseg, settings.min_fingers if kind == "fingers" else 3)
+        if c0 is not None and c1 is not None:
+            want_odd = c0 == c1
+        else:
+            want_odd = True
+        if (nseg % 2 == 1) != want_odd:
+            nseg += 1 if (L / (nseg + 1) >= min_seg) else -1
+        while nseg > 2 and L / nseg < min_seg:
+            nseg -= 2
+        nseg = max(1, nseg)
+
+    other = lambda i: b if i == a else a
+    if c0 is not None:
+        first = c0
+    elif c1 is not None:
+        first = c1 if nseg % 2 == 1 else other(c1)
+    elif kind == "tabs":
+        first = slot_plate
+    else:
+        first = max((a, b), key=lambda i: (plates[i].face_area, -i))
+    if kind == "tabs" and c0 is None and c1 is None and nseg == 1:
+        first = tab_plate  # a single tab
+    owners = _pattern(nseg, first, other(first))
+    if ov.flip:
+        owners = [other(o) for o in owners]
+    step = L / nseg
+    jt.segments = [Segment(jt.s0 + k * step, jt.s0 + (k + 1) * step, owners[k]) for k in range(nseg)]
+
+    if c0 is not None and owners[0] != c0 or c1 is not None and owners[-1] != c1:
+        jt.notes.append("finger pattern doesn't match the corner - a small corner piece may come loose")
+
+
+# ---------------------------------------------------------------------------
+# 4. apply
+
+def _slab(jt: Joint, s0: float, s1: float, size: float):
+    d = jt.direction
+    ref = np.array([1.0, 0, 0]) if abs(d[0]) < 0.9 else np.array([0, 1.0, 0])
+    x = unit(np.cross(d, ref))
+    y = np.cross(d, x)
+    origin = jt.center + d * (s0 - float(jt.center @ d)) - x * size / 2 - y * size / 2
+    return oriented_box(origin, x, d, size, size, s1 - s0)
+
+
+def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult:
+    def report(msg, frac):
+        if progress:
+            progress(msg, frac)
+
+    if settings.extend_butt_joints:
+        report("Extending butt joints", 0.15)
+        msgs = extend_butt_joints(plates)
+    else:
+        for p in plates:
+            p.extended = p.original
+        msgs = []
+
+    report("Finding joints", 0.3)
+    res = find_joints(plates, settings)
+
+    report("Laying out fingers", 0.55)
+    for jt in res.joints:
+        segment_joint(jt, plates, settings)
+        if jt.kind == "fingers" and jt.segments and len(jt.segments) < 2:
+            jt.notes.append("joint is too short for fingers")
+
+    report("Cutting joints", 0.65)
+    removals: dict[int, list] = {p.index: [] for p in plates}
+    cl = max(0.0, settings.clearance)
+    for jt in res.joints:
+        if not jt.segments:
+            continue
+        size = 4 * max(plates[jt.a].thickness, plates[jt.b].thickness) + 10
+        for sg in jt.segments:
+            loser = jt.b if sg.owner == jt.a else jt.a
+            lo = sg.s0 - (cl / 2 if sg.s0 > jt.s0 + 1e-6 else 0)
+            hi = sg.s1 + (cl / 2 if sg.s1 < jt.s1 - 1e-6 else 0)
+            piece = common(jt.region, _slab(jt, lo, hi, size))
+            if volume(piece) > MIN_VOL:
+                removals[loser].append(piece)
+    for k in res.corners:
+        for i in k.plates:
+            if i != k.owner:
+                removals[i].append(k.region)
+
+    for p in plates:
+        shp = p.extended
+        if removals[p.index]:
+            try:
+                shp = cut_many(shp, removals[p.index])
+                shp = unify(shp)
+            except Exception as e:  # pragma: no cover
+                p.warnings.append(f"joint cut failed: {e}")
+        ss = [s for s in solids(shp) if volume(s) > MIN_VOL]
+        if len(ss) > 1:
+            p.warnings.append(f"joints split this part into {len(ss)} pieces")
+        p.shape = shp
+    res.info = msgs
+    return res
