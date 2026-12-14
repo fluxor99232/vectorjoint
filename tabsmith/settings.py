@@ -125,7 +125,9 @@ class Settings:
     halving_split: float = 0.5
     split_style: str = "alternate"      # split joints: alternate (whole tabs, alternating halves) | shared
     seam_joints: str = "dovetail"       # coplanar plates meeting edge to edge: dovetail keys | none
-    dovetail_size: float = 0.0          # key depth in mm, 0 = auto (from thickness and corner radius)
+    dovetail_style: str = "one_side"    # one_side: all keys on one part (straight edge on the other) | alternate
+    dovetail_depth: float = 0.0         # how far a key reaches into the other part, mm; 0 = auto
+    dovetail_width: float = 0.0         # width of a key's head, mm; 0 = auto (1.4 x depth)
 
     # --- machines
     cnc_above: float = 6.0              # materials thicker than this go to the CNC router by default

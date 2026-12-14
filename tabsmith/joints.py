@@ -668,12 +668,16 @@ def _dovetail_joints(plates, settings: Settings) -> list:
                    center=(p0 + p1) / 2, edge_a=True, edge_b=True, auto_kind="dovetail")
         jt.kind = "none" if ov.kind == "none" else "dovetail"
         r = DT.rounding(t, settings.process_for(t), settings.cnc.tool_diameter)
-        depth, neck, head = DT.key_size(t, r, settings.dovetail_size)
-        margin = max(2 * r, t / 2, 2.0, depth / 2)     # from the ends, other joints, holes, edges
+        depth, neck, head = DT.key_size(t, r, settings.dovetail_depth, settings.dovetail_width)
+        margin = DT.margin_for(t, r, depth)            # from the ends, other joints, holes, edges
+        alternate = settings.dovetail_style == "alternate"
+        # one-sided: the bigger part gets the keys, the smaller keeps a straight edge (sockets)
+        first_into_b = volume(A.shape) >= volume(B.shape) if not alternate else True
         keys = []
         if jt.kind == "dovetail":
             try:
-                xs, dirs = DT.place_keys(sm, A, B, depth, neck, head, r, margin, ov.count, not ov.flip)
+                xs, dirs = DT.place_keys(sm, A, B, depth, neck, head, r, margin, ov.count,
+                                         first_into_b != ov.flip, alternate)
                 if xs:
                     keys = DT.cut_keys(sm, A, B, xs, dirs, depth, neck, head, r, max(0.0, settings.clearance))
                     jt.segments = [Segment(jt.s0 + x - head / 2, jt.s0 + x + head / 2, sm.a if s > 0 else sm.b)

@@ -138,11 +138,25 @@ def rounding(thickness: float, process: str, tool: float) -> float:
     return min(2.0, max(0.5, thickness / 3))
 
 
-def key_size(thickness: float, r: float, size: float = 0.0):
-    """(depth, neck, head) of a key. ``size`` (the depth) 0 = automatic."""
-    d = size if size > 0 else max(2.5 * thickness, 8 * r, 8.0)
+HEAD_RATIO = 1.4         # head width / neck width: the dovetail's flare
+
+
+def key_size(thickness: float, r: float, depth: float = 0.0, width: float = 0.0):
+    """(depth, neck, head) of a key; 0 = automatic. Depth: 2.5 x thickness, at
+    least 8 mm and 8 corner radii; head: 1.4 x depth. Both are kept large
+    enough for the corner rounding (depth and neck at least 4r + 1)."""
+    d = depth if depth > 0 else max(2.5 * thickness, 8 * r, 8.0)
     d = max(d, 4 * r + 1)
-    return d, d, 1.4 * d
+    head = width if width > 0 else HEAD_RATIO * d
+    neck = max(head / HEAD_RATIO, 4 * r + 1)
+    return d, neck, max(head, neck * HEAD_RATIO)
+
+
+def margin_for(thickness: float, r: float, depth: float) -> float:
+    """Material kept between a key or socket and the seam's ends, other joints,
+    holes and edges, so no thin, weak strip is left: a key's depth, at least
+    2 x thickness, 4 corner radii and 5 mm."""
+    return max(depth, 2 * thickness, 4 * r, 5.0)
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +236,7 @@ def slab(face, t: float, extra: float = 0.0):
 
 
 def place_keys(seam: Seam, A, B, d: float, neck: float, head: float, r: float, margin: float,
-               count: int = 0, first_into_b: bool = True):
+               count: int = 0, first_into_b: bool = True, alternate: bool = True):
     """Key centres along the seam (seam x) and directions (+1: A's key into B).
 
     A key (into either plate) with the margin around it must lie within the
@@ -267,7 +281,7 @@ def place_keys(seam: Seam, A, B, d: float, neck: float, head: float, r: float, m
             k = int((b - a) // pitch) + 1
             centres += [(a + b) / 2] if k == 1 else [a + (b - a) * j / (k - 1) for j in range(k)]
     centres.sort()
-    dirs = [(1 if (j % 2 == 0) == first_into_b else -1) for j in range(len(centres))]
+    dirs = [(1 if (j % 2 == 0 or not alternate) == first_into_b else -1) for j in range(len(centres))]
     return centres, dirs
 
 

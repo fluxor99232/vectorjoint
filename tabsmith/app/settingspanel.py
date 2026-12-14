@@ -114,14 +114,22 @@ JOINTS = ("Joints", [
      "part (half the finger clearance is left as a gap between them)."),
     ("seam_joints", "Edge-to-edge joints", lambda: _combo([("dovetail", "Dovetail keys"), ("none", "None")]),
      "Two parts of the same thickness lying in one plane and meeting edge to edge (a panel made of "
-     "two pieces) are joined by dovetail-shaped keys, like puzzle pieces, alternating from one part "
-     "into the other. Keys only go where they keep clear of the seam's ends, other joints, holes and "
-     "edges. All their corners are rounded: by the tool radius on the CNC, by about a third of the "
-     "thickness on the laser. The key count and direction can be changed per joint (Joints list); "
-     "Leave as is turns them off for one seam."),
-    ("dovetail_size", "Dovetail size", lambda: _dspin(0, 500, 1, 1, special="Auto"),
-     "How deep a key reaches into the other part; its neck is as wide and its head 1.4 times that. "
-     "Auto: 2.5 × thickness, at least 8 mm and 8 corner radii."),
+     "two pieces) are joined by dovetail-shaped keys, like puzzle pieces. Keys only go where they "
+     "keep clear of the seam's ends, other joints, holes and edges by at least a key's depth. All "
+     "their corners are rounded: by the tool radius on the CNC, by about a third of the thickness "
+     "on the laser. The key count and side can be changed per joint (Joints list: Flip); Leave as "
+     "is turns them off for one seam."),
+    ("dovetail_style", "Dovetail keys", lambda: _combo([("one_side", "All on one part"),
+                                                        ("alternate", "Alternating")]),
+     "All on one part (default): the bigger part gets all the keys and the other part only "
+     "sockets, so its edge stays straight and parts nest closer on the sheet. Flip (Joints list) "
+     "swaps the parts.\nAlternating: the keys take turns from one part into the other."),
+    ("dovetail_depth", "Dovetail depth", lambda: _dspin(0, 500, 1, 1, special="Auto"),
+     "How far a key reaches into the other part. Auto: 2.5 × thickness, at least 8 mm and 8 "
+     "corner radii."),
+    ("dovetail_width", "Dovetail width", lambda: _dspin(0, 500, 1, 1, special="Auto"),
+     "Width of a key at its widest (its end); it narrows to 1/1.4 of that at the seam. "
+     "Auto: 1.4 × depth."),
     ("corner_owner", "3-way corners go to", lambda: _combo([("largest", "Largest part"),
                                                             ("priority", "Part priority")]),
      "Where three parts meet, one of them keeps the corner cube."),

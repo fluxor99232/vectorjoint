@@ -257,11 +257,14 @@ handed to exactly one owner. The invariants in §2 follow from that.
    mid-thickness and keeps collinear straight edges shared over at least
    `MIN_SEAM`. Work is in a seam frame (x along the seam, y into `b`).
    Sizes: radius `r` = tool/2 (CNC) or `clamp(t/3, 0.5, 2)` (laser); depth
-   `d = max(2.5t, 8r, 8)` (or `dovetail_size`), neck `d`, head `1.4d`; margin
-   `max(2r, t/2, 2, d/2)`. `place_keys`: a band `d + margin` deep on each side
+   `d = max(2.5t, 8r, 8)` (or `dovetail_depth`), head `1.4d` (or
+   `dovetail_width`), neck `head/1.4`; depth and neck at least `4r + 1`
+   (`key_size`). Margin (`margin_for`) `max(d, 2t, 4r, 5)`. `place_keys`: a band `d + margin` deep on each side
    of the seam, minus the plate's current shape (fingers, holes, edges
    already cut), gives blocked x intervals (± head/2 + margin); free runs are
-   filled at pitch `3·head`, alternating direction. `cut_keys` fuses each key
+   filled at pitch `3·head`. `dovetail_style` *one_side* (default): every
+   key belongs to the plate with the larger volume (*Flip* swaps);
+   *alternate*: directions take turns. `cut_keys` fuses each key
    to its owner and cuts the socket (offset by the clearance) from the other.
    Joints have `auto_kind == "dovetail"` and one segment per key (its owner).
    The pipeline's joint key adds the tool and the machine choice

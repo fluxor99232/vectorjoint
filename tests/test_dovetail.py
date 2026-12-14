@@ -1,6 +1,6 @@
 """Dovetail keys: edge-to-edge seams between coplanar parts of the same
-thickness are joined by rounded dovetail keys, alternating from one part into
-the other, only where they keep clear of everything else."""
+thickness are joined by rounded dovetail keys, all on one part (or
+alternating), only where they keep clear of everything else."""
 import os
 import sys
 
@@ -50,12 +50,30 @@ def test_seams_found(two_piece, table):
 
 
 def test_valid_and_alternating(two_piece):
-    r = two_piece.run(Settings(clearance=0))
+    r = two_piece.run(Settings(clearance=0, dovetail_style="alternate"))
     check_valid(r)
     (j,) = dovetails(r)
     assert len(j.segments) >= 4
     owners = [s.owner for s in j.segments]
     assert all(a != b for a, b in zip(owners, owners[1:]))
+
+
+def test_one_side_keys_on_the_bigger_part(table):
+    r = table.run(Settings(cnc_above=5, clearance=0))
+    check_valid(r)
+    for j in dovetails(r):
+        assert j.segments
+        vol = {i: volume(r.plates[i].shape) for i in (j.a, j.b)}
+        assert {s.owner for s in j.segments} == {max(vol, key=vol.get)}, j.key
+
+
+def test_depth_and_width(two_piece):
+    s = Settings(dovetail_depth=10, dovetail_width=20)
+    (j,) = dovetails(two_piece.run(s))
+    assert j.segments and all(abs(g.s1 - g.s0 - 20) < 1e-6 for g in j.segments)
+    assert DT.key_size(3, 1, 10, 20) == (10, 20 / 1.4, 20)
+    d, neck, head = DT.key_size(18, 3, 5, 5)          # too small for the rounding: grown
+    assert d == 13 and neck == 13 and abs(head - 13 * 1.4) < 1e-9
 
 
 def test_keys_clear_of_fingers_and_ends(two_piece):
@@ -64,8 +82,9 @@ def test_keys_clear_of_fingers_and_ends(two_piece):
     (j,) = dovetails(r)
     t = r.plates[j.a].thickness
     rr = DT.rounding(t, s.process_for(t), s.cnc.tool_diameter)
-    depth, _, head = DT.key_size(t, rr, s.dovetail_size)
-    margin = max(2 * rr, t / 2, 2.0, depth / 2)
+    depth, _, head = DT.key_size(t, rr)
+    margin = DT.margin_for(t, rr, depth)
+    assert margin >= depth
     # the bottom's finger joints reach t into each end of the seam
     for sg in j.segments:
         assert sg.s0 - j.s0 >= t + margin - 1e-6
