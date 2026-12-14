@@ -38,10 +38,35 @@ Requirements from the user, in their words where useful:
 
 ## 2. Status
 
+### Where to pick up (state of 14 December 2026)
+
+Recent work, newest first. Everything here is covered by tests and was
+tried in the app by the user ("works fine"), but **none of it has been cut
+on a real machine** yet:
+
+| Feature | Code | Tests | Notes |
+|---|---|---|---|
+| Dovetail keys on edge-to-edge seams (puzzle-piece joints between coplanar parts of one thickness): one-sided by default, optional alternating, depth/width settings, margins of a key's depth | `dovetail.py`, `joints._dovetail_joints` (§5.1 step 8) | `test_dovetail.py` | Only seams that are modelled; large panels are not yet split automatically to fit a sheet (see §11) |
+| STEP export, assembled and laid out on sheets | `export3d.py` | `test_export3d.py` | |
+| Example designs (File ▸ Open Example) | `examples.py`, `examples/*.step` | `test_examples.py` | Add a model to `tests/models.py`, write its STEP, add an `Example` |
+| Split joints, *Shared slots* style | `joints._split_count`, `_apply_splits` | `test_split.py` | |
+| Hidden dados for T-joints (CNC) | `joints.py` (dado), `pockets.py` | `test_dado.py` | |
+| Pockets, screw holes, corner reliefs (CNC) | `pockets.py`, `screws.py`, `relief.py` | §8a–8c | |
+| Laser/CNC machines, materials, project files | `settings.py`, `project.py`, `app/` | `test_machines.py`, `test_project.py` | |
+
+Open threads:
+
+* **Physical fit.** Finger clearance, dovetail key fit and dado fit have not
+  been tuned against real cuts (§11, item 2). Expect the first feedback to be
+  about tightness.
+* The developer branch history is `claude/project-files`; whether it has been
+  merged into `main` is visible on GitHub. Start new work from `main` once it is.
+* Next ideas, ordered, are in §11.
+
 ### Verified
 
-* The engine passes **30 end-to-end tests** (about 2 minutes). Every sample model
-  is checked for:
+* **142 tests** pass (about 10 minutes; `QT_QPA_PLATFORM=offscreen python -m
+  pytest -q tests`). In `test_joints_are_valid`, every sample model is checked for:
   * **No interference:** finished parts never overlap.
   * **Volume conservation:** nothing is lost or added.
   * **Single pieces:** each part is exactly one solid, and its flat outline has one outer loop.
@@ -402,6 +427,8 @@ handed to exactly one owner. The invariants in §2 follow from that.
 | `recessed_shelf` | partial overlap, hole on a joint |
 | `pocket_box` | 18 mm box with pockets: grip recess deeper than half the thickness, square pocket, both sides of a plate, one open to an edge |
 | `cabinet` | the shelf in 18 mm (CNC; the hidden-dado example) |
+| `two_piece_box` | open box whose bottom is two coplanar halves (dovetail seam between finger joints) |
+| `table_top` | three 18 mm boards edge to edge, a hole on one seam (dovetails, CNC) |
 | `shapr_*` | geometry of the user's real Shapr3D exports (box corners, dividers; overlap / no-overlap; flush / raised bottom) |
 
 `EXPECTED` pins the plate count, joint count and joint kinds for each model.
@@ -586,6 +613,8 @@ Ordered by likely value to the user:
    Next: through dados as an option (slide-in assembly), rabbets at L corners,
    modelled rabbets and blind slots, rounded tab corners (fillets on the tab instead of
    reliefs in the slot).
+   Dovetails: split a part that's too big for the sheet into pieces joined
+   by dovetail keys (today only modelled seams get them); a per-seam depth.
 2. **Real-world fit tuning.** After the first cuts:
    * check `clearance` and kerf against real parts
    * consider a test-fit generator: a small coupon with several clearances

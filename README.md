@@ -40,7 +40,7 @@ your laser software.
 * Open, or drop, a STEP file or a Tabsmith project; Finder's **Open With** works too.
 * **File ▸ Open Example**: a few designs to try (a finger-jointed box, a shelf
   with tabs and slots, an 18 mm cabinet with hidden dados, a box with pockets,
-  an egg crate, a raised bottom through split dividers, two thicknesses). Each
+  a two-piece bottom and a table top joined by dovetail keys, an egg crate, a raised bottom through split dividers, two thicknesses). Each
   is copied into `Documents/Tabsmith Examples` as a project with the settings
   it shows off, so you can change and export it; an existing copy is kept.
 * **3D** view: orbit, pan, pinch-zoom, explode slider, click a part to find it
