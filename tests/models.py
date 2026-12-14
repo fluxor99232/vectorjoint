@@ -101,12 +101,42 @@ def tray_with_dividers(W=300, D=200, H=70, t=3):
     return parts
 
 
+def rotated_box():
+    """The closed box, rotated off-axis: nothing may depend on world axes."""
+    from OCP.gp import gp_Ax1, gp_Trsf, gp_Vec
+    from tabsmith.occ import transform
+    t = gp_Trsf()
+    t.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 2, 3)), 0.7)
+    t2 = gp_Trsf()
+    t2.SetTranslation(gp_Vec(37, -12, 5))
+    t = t2.Multiplied(t)
+    return [(n, transform(s, t)) for n, s in overlap_box()]
+
+
+def mixed_box(W=200, D=150, H=100):
+    """6 mm bottom with 3 mm walls (two thicknesses -> two sets of sheets)."""
+    return [("Bottom", box(0, 0, 0, W, D, 6)), ("Front", box(0, 0, 6, W, 3, H)),
+            ("Back", box(0, D - 3, 6, W, D, H)), ("Left", box(0, 3, 6, 3, D - 3, H)),
+            ("Right", box(W - 3, 3, 6, W, D - 3, H))]
+
+
+def recessed_shelf(t=6):
+    """A shelf set back from the front edge, and a hole sitting on its joint."""
+    return [("Side L", hole(box(0, 0, 0, t, 200, 300), -1, 100, 150, 8, "x", t + 2)),
+            ("Side R", box(300 - t, 0, 0, 300, 200, 300)),
+            ("Shelf", box(t, 20, 150 - t / 2, 300 - t, 200, 150 + t / 2)),
+            ("Bottom", box(t, 0, 0, 300 - t, 200, t))]
+
+
 MODELS = {
     "butt_box": butt_box,
     "overlap_box": overlap_box,
     "shelf": shelf,
     "egg_crate": egg_crate,
     "tray": tray_with_dividers,
+    "rotated_box": rotated_box,
+    "mixed_box": mixed_box,
+    "recessed_shelf": recessed_shelf,
 }
 
 

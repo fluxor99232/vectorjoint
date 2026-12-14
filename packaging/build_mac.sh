@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Build Tabsmith.app (and a .dmg) on a Mac.
+#
+#   packaging/build_mac.sh            # for this Mac's architecture
+#
+# Needs Python 3.11-3.13. If `uv` is installed it fetches a suitable Python
+# itself; otherwise install one with `brew install python@3.12` or from python.org.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+VENV="$ROOT/build/venv"
+
+if command -v uv >/dev/null 2>&1; then
+  uv venv --python 3.12 "$VENV"
+  PIP="uv pip install --python $VENV/bin/python"
+else
+  PY="${PYTHON:-}"
+  if [ -z "$PY" ]; then
+    for c in python3.13 python3.12 python3.11 python3; do
+      if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(not ((3,11) <= sys.version_info[:2] <= (3,13)))'; then
+        PY="$c"; break
+      fi
+    done
+  fi
+  if [ -z "$PY" ]; then
+    echo "Need Python 3.11-3.13: brew install python@3.12 (or install uv: brew install uv)" >&2
+    exit 1
+  fi
+  "$PY" -m venv "$VENV"
+  "$VENV/bin/python" -m pip install -U pip
+  PIP="$VENV/bin/python -m pip install"
+fi
+
+$PIP -r requirements.txt pyinstaller
+
+echo "==> icon"
+rm -rf packaging/Tabsmith.iconset
+"$VENV/bin/python" packaging/make_icon.py packaging/Tabsmith.iconset
+iconutil -c icns packaging/Tabsmith.iconset -o packaging/Tabsmith.icns
+
+echo "==> self-test"
+"$VENV/bin/python" -m pytest -q tests || { echo "tests failed" >&2; exit 1; }
+
+echo "==> app bundle"
+rm -rf build/pyinstaller dist/Tabsmith dist/Tabsmith.app
+"$VENV/bin/pyinstaller" --noconfirm --clean --workpath build/pyinstaller --distpath dist packaging/Tabsmith.spec
+
+# ad-hoc signature so Apple Silicon will run it (use your Developer ID to distribute)
+codesign --force --deep --sign "${TABSMITH_SIGN_ID:--}" dist/Tabsmith.app
+
+echo "==> disk image"
+rm -f dist/Tabsmith.dmg
+STAGE="$(mktemp -d)"
+cp -R dist/Tabsmith.app "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname Tabsmith -srcfolder "$STAGE" -ov -format UDZO dist/Tabsmith.dmg >/dev/null
+rm -rf "$STAGE"
+
+echo
+echo "Done: dist/Tabsmith.app and dist/Tabsmith.dmg"
+echo "Command line: dist/Tabsmith.app/Contents/MacOS/Tabsmith cli design.step --watch"

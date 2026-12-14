@@ -1,0 +1,31 @@
+name: Build macOS app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: macos-14      # Apple Silicon
+            arch: arm64
+          - runner: macos-13      # Intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        env:
+          PYTHON: python
+          QT_QPA_PLATFORM: offscreen
+        run: packaging/build_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tabsmith-macOS-${{ matrix.arch }}
+          path: dist/Tabsmith.dmg

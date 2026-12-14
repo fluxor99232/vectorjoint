@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tabsmith"
+version = "0.1.0"
+description = "Finger joints, tab-and-slot and cross-halving joints plus flat DXF/SVG layouts for laser cutting, from STEP files"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "cadquery-ocp==8.0.1.1.0",
+    "ezdxf>=1.3",
+    "numpy>=1.26",
+    "PySide6-Essentials>=6.6",
+]
+
+[project.scripts]
+tabsmith = "tabsmith.cli:main"
+
+[project.gui-scripts]
+tabsmith-app = "tabsmith.app.main:main"
+
+[tool.setuptools.packages.find]
+include = ["tabsmith*"]

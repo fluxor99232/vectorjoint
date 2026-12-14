@@ -1,0 +1,136 @@
+# Tabsmith
+
+Finger joints, tab-and-slot joints and cross-halvings for laser cutting, straight
+from a STEP file. Model plain plates in Shapr3D (or any CAD tool), export STEP,
+and Tabsmith adds the joints, lays every part out flat and writes SVG/DXF for
+your laser software.
+
+![3D preview](docs/preview-3d.png)
+![Sheet layout](docs/preview-sheets.png)
+
+## What it does
+
+1. **Finds the plates.** Every body whose two largest parallel faces are one
+   thickness apart is a sheet part. Several thicknesses in one design are fine:
+   each gets its own sheets and files.
+2. **Finds the joints.** Wherever two plates meet:
+   | Situation | Joint |
+   |---|---|
+   | Edge meets edge (box corner) | **Finger joint** |
+   | Edge of one plate in the middle of another (shelf in a side, divider in a floor) | **Tabs through slots** |
+   | Plates cross each other (egg crate, crossing dividers) | **Cross-halving**, slots from opposite edges |
+   | Three plates meet at a corner | Corner cube goes to one plate; the finger patterns of all three joints are arranged around it so nothing comes loose |
+   Joints may be modelled either way:
+   * **Butt joints** (one plate stops at the face of the other, the natural way in
+     Shapr3D): the plate is automatically extended through the other.
+   * **Overlapping** plates (both run to the outer edge, Onshape Laser Joint style).
+3. **Makes every joint physically valid.** Each bit of space shared by several
+   plates is given to exactly one of them, so the finished parts never overlap and
+   no material goes missing. The test suite checks both on every sample model.
+4. **Flattens, compensates kerf, nests, exports.** Outlines keep true arcs and
+   circles (DXF LWPOLYLINE bulges / SVG arcs), are offset by half the kerf, packed
+   onto sheets of your laser bed's size, and labelled with the part name on a
+   separate engrave layer (blue, versus red for cut).
+
+## The app (macOS)
+
+* Open, or drop, a STEP file; Finder's **Open With** works too.
+* **3D** view: orbit, pan, pinch-zoom, explode slider, click a part to find it
+  on the sheets. Select a joint in the **Joints** list to highlight it.
+* **Sheets** view: exactly what will be exported.
+* **Joints** list: per joint, override the type (fingers, tabs, halving, butt,
+  none), the number of segments, or flip which plate gets which fingers.
+* **Parts** list: leave parts out, set a quantity, or set a corner priority.
+* **Watch File** (on by default): when you re-export the STEP from Shapr3D,
+  Tabsmith reloads it. With **Auto-Export** on, it also rewrites the cut files.
+* Settings and overrides are saved next to the design as
+  `design.tabsmith.json`, so they survive every re-export. Overrides are keyed by
+  body names, so **name your bodies in Shapr3D**.
+* **Issues** tab: anything that needs a look (parts that don't fit the sheet,
+  joints that can't be assembled, non-90-degree joints, and so on).
+
+### Build the app
+
+On a Mac (Apple Silicon or Intel):
+
+```bash
+packaging/build_mac.sh
+```
+
+This creates `dist/Tabsmith.app` and `dist/Tabsmith.dmg`. It needs Python
+3.11–3.13: it uses [`uv`](https://docs.astral.sh/uv/) if installed (`brew install uv`),
+otherwise e.g. `brew install python@3.12`. The app is ad-hoc signed, which is
+enough to run it on your own Macs. The first time, right-click it and choose
+**Open**. It is large (about 1 GB unpacked) because it carries the full Open
+CASCADE geometry kernel.
+
+Alternatively push the repo to GitHub and run the **Build macOS app** workflow
+(`.github/workflows/build-mac.yml`). It builds DMGs for Apple Silicon and Intel.
+
+### Run without building
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python -m tabsmith                  # the app
+.venv/bin/python -m tabsmith design.step      # command line
+```
+
+This also works on Windows and Linux.
+
+## Command line
+
+```bash
+tabsmith design.step                        # -> design_cut.svg
+tabsmith design.step -f both --sheet 600x400 --kerf 0.12
+tabsmith design.step --watch                # re-export whenever the file changes
+```
+
+Inside the app bundle: `Tabsmith.app/Contents/MacOS/Tabsmith cli design.step --watch`.
+
+The command line reads the same `design.tabsmith.json` as the app, so you can
+tune joints in the app and batch-export from a script.
+
+## Settings
+
+| Setting | Meaning |
+|---|---|
+| Finger width | Target finger length along the edge. Auto = 3 × thickness (min. 6 mm). Counts are odd/even as the corners require. |
+| Minimum fingers | Lower bound per edge. |
+| Tab width | Tab length in tab-and-slot joints. |
+| Finger clearance | Extra gap per side along each finger. |
+| Halving split | Where crossing slots meet (0.5 = half way). |
+| 3-way corners go to | Largest part, or the part with the highest priority (Parts list). |
+| Extend butt joints | Treat plates touching another plate's face as going through it. |
+| Kerf | Beam width; outlines are offset by half. Raise it for a tighter press fit. |
+| Sheet width / height | Your bed or stock size. Height "Unlimited" makes one strip. |
+| Format | SVG, DXF or both; optionally one file per sheet. |
+
+## Modelling tips
+
+* One body per part, each a flat plate. Holes, cutouts and rounded corners are fine.
+* Plates should meet at 90°. Other angles still get joints, but the laser cuts
+  square edges, so Tabsmith warns about them.
+* A plate that only partly enters another (a blind dado) can't be laser cut:
+  Tabsmith flags it in Issues.
+* If a joint comes out the wrong way round, use **Flip** in the Joints list.
+  The choice is kept for that pair of body names.
+
+## Project layout
+
+```
+tabsmith/
+  stepio.py     STEP import with body names (XCAF)
+  plates.py     plate recognition
+  joints.py     butt extension, overlap analysis, classification, finger layout, cuts
+  flatten.py    mid-plane section -> loops of lines and true arcs, kerf offset
+  layout.py     orientation, MaxRects nesting, label placement
+  export.py     DXF (ezdxf) and SVG writers
+  pipeline.py   staged pipeline with caching (layout changes don't redo the 3D work)
+  cli.py        command line + watch mode
+  app/          PySide6 app: OpenGL 3D view, sheet view, tables, settings
+tests/          sample models (also in examples/) and end-to-end validity tests
+packaging/      PyInstaller spec, macOS build script, icon
+```
+
+Run the tests with `python -m pytest tests`.

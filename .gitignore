@@ -6,5 +6,6 @@ dist/
 *.egg-info/
 .pytest_cache/
 examples/*_cut*
+examples/*.tabsmith.json
 packaging/Tabsmith.iconset/
 packaging/Tabsmith.icns

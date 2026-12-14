@@ -39,6 +39,9 @@ EXPECTED = {
     "shelf": (7, 14, {"fingers": 8, "tabs": 6}),
     "egg_crate": (5, 6, {"halving": 6}),
     "tray": (7, 17, {"fingers": 8, "tabs": 8, "halving": 1}),
+    "rotated_box": (6, 12, {"fingers": 12}),
+    "mixed_box": (5, 8, {"fingers": 8}),
+    "recessed_shelf": (4, 5, {"fingers": 2, "tabs": 3}),
 }
 
 
@@ -146,3 +149,8 @@ def test_layout_respects_sheet(step_files):
             for b in sh.parts[i + 1:]:
                 assert a.x + a.w <= b.x + 1e-6 or b.x + b.w <= a.x + 1e-6 or \
                     a.y + a.h <= b.y + 1e-6 or b.y + b.h <= a.y + 1e-6
+
+
+def test_mixed_thickness_gets_separate_sheets(step_files):
+    pl, res, s = run(step_files["mixed_box"])
+    assert sorted({sh.thickness for sh in res.sheets}) == [3.0, 6.0]
