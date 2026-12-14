@@ -205,6 +205,12 @@ handed to exactly one owner. The invariants in §2 follow from that.
    * **fingers:** the count comes from `finger_for(t)` (auto `max(6, 3t)`) and
      `min_fingers`. Parity is set by the corner owners at both ends.
    * **tabs:** the pierced plate owns the end segments, so slots are closed.
+   * **dado** (`_wants_dado`: auto tabs with `cnc.t_joints == "dado"` and a
+     CNC slot plate, or the override): `_dado_plan` sets `Joint.dado =
+     (grooved, inserted, depth, side)` or gives the reason it can't (not a
+     T-joint, grooved plate on the laser, groove narrower than the tool);
+     then the joint falls back to tabs (a note only for an explicit
+     override). One segment, owned by the inserted plate.
    * **halving:** two segments, slotted from opposite open ends, meeting at
      `halving_split`.
    * **split:** `4k+1` segments in the pattern whole, half A, whole, half B, …,
@@ -219,6 +225,11 @@ handed to exactly one owner. The invariants in §2 follow from that.
 7. **Cut** (`build`):
    * Each segment's piece of the core is removed from every member that
      doesn't own it, widened by `clearance/2` at interior boundaries.
+   * Dado: `_dado_slab` is the half space beyond the groove floor. The core
+     ∩ slab (widened by `clearance` across, `translate`) goes from the grooved
+     plate; the rest of the core from the inserted one. 3-way corners owned by
+     the inserted plate give the grooved plate only their part in the slab.
+     `_dado_notes`: a plate with dados in both faces.
    * Corner regions are removed from every plate except the owner.
    * One `cut_many` per plate, then `unify`.
    * `_apply_splits` then cuts each split plate along the crossing plate's mid
@@ -497,18 +508,22 @@ Don't commit user exports.
   difference is explained by floors.
 * **Supported** (`check_floors`, in the relief stage, on the jointed shape):
   the floor's loops keep `EDGE_TOL` from the through profile, and the floor
-  doesn't touch a joint or corner region. Others are dropped with a note:
+  doesn't touch a joint or corner region; floors touching a dado region
+  (`dados=`) are accepted as they are. Others are dropped with a note:
   the through profile already treats them as solid. Laser plates drop all.
   Result: `Plate.pockets`.
 * **Reliefs.** `add_reliefs(pockets=...)` plans reliefs on each floor's loops,
-  reversed (the pocket is the air), only with `relief_corners == "all"`
-  (pockets aren't joints yet; the user expects "joint corners" to leave them), and
+  reversed (the pocket is the air), following `relief_corners` like other
+  corners (decorative pockets only with "all"; dado corners are joint
+  corners; the user expects "joint corners" to leave plain pockets alone).
+  Corners on the through outline (a groove running out of the edge) get none. They are
   cuts them as cylinders from the floor to 1 mm past the open face
   (`_cut_3d` takes `(x, y, z0, z1)`). Pocketed plates aren't prisms, so they
   take the 3D path. Afterwards `pockets.match` finds the (now larger) floors
   again on the relieved shape.
-* **Reach.** `relief.unreachable_in(floor)` runs the closing on a rectangle
-  minus the floor; results go to `Part2D.uncut`.
+* **Reach.** `relief.unreachable_in(floor, tool, profile)` runs the closing on
+  the through profile minus the floor (so a groove or rabbet that runs out of
+  the edge is reachable from outside), keeping only results inside the floor; results go to `Part2D.uncut`.
 * **2D and sides.** `flatten(plate, kerf, floors)` builds `Part2D.pockets`
   (`pockets.Pocket`: side A/B, depth, loops) with `pockets_2d`: pockets only on
   the bottom face → the part is mirrored (`Part2D.flipped`) and they become A.
@@ -530,8 +545,9 @@ Ordered by likely value to the user:
 
 1. **More CNC.** Done: dogbone / T-bone reliefs (§8a), separate inside/outside
    cut layers, screw holes to hold parts down, pockets clear of edges and
-   joints (§8c). Next: pockets at edges (rabbets) and joints that use pockets
-   (dados, blind slots), rounded tab corners (fillets on the tab instead of
+   joints (§8c). Dados for T-joints (`tests/test_dado.py`).
+   Next: hidden (stopped short of the front) dados, rabbets at L corners,
+   modelled rabbets and blind slots, rounded tab corners (fillets on the tab instead of
    reliefs in the slot).
 2. **Real-world fit tuning.** After the first cuts:
    * check `clearance` and kerf against real parts

@@ -50,7 +50,7 @@ from OCP.TopAbs import TopAbs_REVERSED, TopAbs_WIRE
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
 from .flatten import _orient, face_loops, loop_area, loop_polyline, remember_section, section_faces
-from .occ import area, bbox, compound, cut_many, explore, faces, frame_trsf, point_in_or_on, solids, transform, \
+from .occ import area, bbox, common, compound, cut_many, explore, faces, frame_trsf, point_in_or_on, solids, transform, \
     unify, volume
 
 MIN_TURN = 15.0         # degrees: shallower inside corners get no relief
@@ -184,9 +184,11 @@ def add_reliefs(plate, regions, tool: float, style: str, corners: str, tol: floa
 
     ``regions``: joint and 3-way corner regions (solids) near which a corner
     counts as a joint corner, when ``corners == "joints"``.
-    ``pockets``: supported pocket floors (flatten.Floor). Like other cutouts,
-    their inside corners get reliefs with ``corners == "all"`` (pockets aren't
-    joints yet), cut from the pocket's floor to the face it opens to."""
+    ``pockets``: supported pocket floors (flatten.Floor). Their inside corners
+    follow ``corners`` like any other: dado grooves are at joints, other
+    pockets only get reliefs with "all". Corners where a groove runs out of
+    the part's edge need none. Pocket reliefs are cut from the pocket's floor
+    to the face it opens to."""
     notes = []
     if tool <= 0 or style == "none":
         return plate.shape, notes
@@ -214,12 +216,19 @@ def add_reliefs(plate, regions, tool: float, style: str, corners: str, tol: floa
     # pockets: the pocket is the air, so reverse its loops to keep material on the left
     half = plate.thickness / 2
     pocket_centres, pskipped = [], 0
-    for fl in (pockets if corners == "all" else ()):
+    pa, pb = _profile_segments(fs) if pockets else (None, None)
+
+    def pocket_corner(x, y):
+        if _min_dist(np.array([[x, y]]), pa, pb) < 0.05:
+            return False                # on the outline: the groove runs out there
+        return is_joint is None or is_joint(x, y)
+
+    for fl in pockets:
         outer, islands = face_loops(fl.face)
         if not outer:
             continue
         loops = [_orient(outer, False)] + [_orient(h, True) for h in islands]
-        c, sk = plan_reliefs(loops, tool, style, None)
+        c, sk = plan_reliefs(loops, tool, style, pocket_corner)
         z = half - fl.depth if fl.side == "top" else fl.depth - half
         z0, z1 = (z, half + 1.0) if fl.side == "top" else (-half - 1.0, z)
         pocket_centres += [(x, y, z0, z1) for x, y in c]
@@ -236,6 +245,20 @@ def add_reliefs(plate, regions, tool: float, style: str, corners: str, tol: floa
         notes.append("corner reliefs would cut the part in pieces; left them out")
         return plate.shape, notes
     return shape, notes
+
+
+def _profile_segments(fs):
+    from .pockets import _segments
+    loops = []
+    for f in fs:
+        o, h = face_loops(f)
+        loops += ([o] if o else []) + h
+    return _segments(loops)
+
+
+def _min_dist(points, a, b):
+    from .pockets import _min_dist as md
+    return md(points, a, b)
 
 
 _SPLIT = object()    # reliefs would cut the part in pieces
@@ -355,10 +378,21 @@ def unreachable(part_faces, tool: float, min_area: float | None = None):
     return [f for f in faces(left) if area(f) > min_area]
 
 
-def unreachable_in(region, tool: float):
-    """Areas of a pocket (``region``: its floor face) the tool can't reach."""
+def unreachable_in(region, tool: float, part_faces=()):
+    """Areas of a pocket (``region``: its floor face) the tool can't reach.
+
+    ``part_faces``: the part's through profile. Where the pocket runs out of
+    the part's edge (a groove or rabbet) the tool comes in from outside, so
+    the material is the profile minus the pocket; without it the pocket is
+    taken as enclosed."""
     lo, hi = bbox(region)
     m = tool + 2
+    if part_faces:
+        material = [f for f in faces(cut_many(compound(list(part_faces)), [region])) if area(f) > 1e-6]
+        out = []
+        for f in unreachable(material, tool):
+            out += [g for g in faces(common(f, region)) if area(g) > 0.25 * (tool / 2) ** 2 * 0.98]
+        return out
     around = cut_many(_rect(lo[0] - m, lo[1] - m, hi[0] + m, hi[1] + m), [region])
     return unreachable(faces(around), tool)
 

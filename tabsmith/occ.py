@@ -233,6 +233,12 @@ def transform(shape, trsf: gp_Trsf):
     return BRepBuilderAPI_Transform(shape, trsf, True).Shape()
 
 
+def translate(shape, v):
+    t = gp_Trsf()
+    t.SetTranslation(gp_Vec(float(v[0]), float(v[1]), float(v[2])))
+    return transform(shape, t)
+
+
 def frame_trsf(origin, xdir, ydir, zdir) -> gp_Trsf:
     """Transform that maps the given world frame onto the global XY frame."""
     t = gp_Trsf()

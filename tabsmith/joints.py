@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .occ import (
+    translate,
     bbox,
     bbox_overlap,
     centroid,
@@ -54,7 +55,9 @@ _pnt = _static(BRep_Tool, "Pnt")
 
 MIN_VOL = 1e-3   # mm^3
 
-KINDS = ("fingers", "tabs", "halving", "split", "butt", "none")
+KINDS = ("fingers", "tabs", "dado", "halving", "split", "butt", "none")
+KIND_LABELS = {"fingers": "fingers", "tabs": "tabs and slots", "halving": "a halving joint",
+               "split": "a split joint", "butt": "a butt joint"}
 
 
 def vertices(shape) -> np.ndarray:
@@ -96,6 +99,7 @@ class Joint:
     open_b: tuple = (True, True)
     split: int = -1                    # split joints: index of the plate that is cut in two
     partner: int = -1                  # pre-split joints: second half (coplanar with a), b is crossed
+    dado: tuple = ()                   # dado joints: (grooved plate, inserted plate, depth, side)
 
     @property
     def length(self) -> float:
@@ -391,10 +395,56 @@ def _pattern(n: int, first: int, other: int):
     return [first if k % 2 == 0 else other for k in range(n)]
 
 
+def _wants_dado(jt: Joint, plates, settings: Settings) -> bool:
+    """A T-joint into a CNC part, with dados chosen for those."""
+    if jt.auto_kind != "tabs" or jt.partner >= 0:
+        return False
+    slot = jt.b if jt.edge_a else jt.a
+    return settings.cnc.t_joints == "dado" and settings.process_for(plates[slot].thickness) == "cnc"
+
+
+def _dado_plan(jt: Joint, plates, settings: Settings) -> str:
+    """Set jt.dado, or say why this joint can't be a dado."""
+    if jt.partner >= 0 or jt.edge_a == jt.edge_b:
+        return "a dado needs one part ending on the face of the other (a T-joint)"
+    ins, grooved = (jt.a, jt.b) if jt.edge_a else (jt.b, jt.a)
+    G, I = plates[grooved], plates[ins]
+    if settings.process_for(G.thickness) != "cnc":
+        return f"'{G.name}' is cut on the laser, which can't cut a groove"
+    tool = settings.cnc.tool_diameter
+    width = I.thickness + max(0.0, settings.clearance)
+    if tool > width + 1e-6:
+        return f"the groove ({width:g} mm) is narrower than the {tool:g} mm tool"
+    depth = G.thickness * min(90.0, max(5.0, settings.cnc.dado_depth)) / 100
+    side = 1 if float(centroid(I.original) @ G.normal) > G.mid else -1
+    jt.dado = (grooved, ins, depth, side)
+    return ""
+
+
+def _dado_slab(jt: Joint, plates, size: float):
+    """The part of space within the dado depth of the grooved plate's face (and beyond it)."""
+    grooved, _, depth, side = jt.dado
+    G = plates[grooved]
+    z = np.asarray(G.normal, float) * side                  # out of the face the groove opens to
+    h0 = G.mid + side * (G.thickness / 2 - depth)            # groove floor, along G.normal
+    p0 = jt.center + np.asarray(G.normal, float) * (h0 - float(jt.center @ G.normal))
+    ref = np.array([1.0, 0, 0]) if abs(z[0]) < 0.9 else np.array([0, 1.0, 0])
+    x = unit(np.cross(z, ref))
+    y = np.cross(z, x)
+    return oriented_box(p0 - x * size / 2 - y * size / 2, x, z, size, size, size / 2)
+
+
 def segment_joint(jt: Joint, plates: list[Plate], settings: Settings) -> None:
     ov: JointOverride = settings.joint(jt.key)
     kind = jt.auto_kind if ov.kind == "auto" else ov.kind
+    if ov.kind == "auto" and _wants_dado(jt, plates, settings):
+        kind = "dado"
+    segment_joint_kind(jt, plates, settings, kind, ov)
+
+
+def segment_joint_kind(jt: Joint, plates: list[Plate], settings: Settings, kind: str, ov) -> None:
     jt.kind = kind
+    jt.dado = ()
     a, b = jt.a, jt.b
     L = jt.length
     tmin = min(plates[a].thickness, plates[b].thickness)
@@ -403,6 +453,18 @@ def segment_joint(jt: Joint, plates: list[Plate], settings: Settings) -> None:
 
     if kind == "none":
         return
+
+    if kind == "dado":
+        why = _dado_plan(jt, plates, settings)
+        if why:
+            kind = jt.kind = "tabs" if (jt.edge_a != jt.edge_b) else jt.auto_kind
+            if ov.kind == "dado":
+                jt.notes.append(f"no dado here: {why}; made {KIND_LABELS.get(kind, kind)} instead")
+            if kind != "tabs":
+                return segment_joint_kind(jt, plates, settings, kind, ov)
+        else:
+            jt.segments = [Segment(jt.s0, jt.s1, jt.dado[1])]
+            return
 
     if kind == "butt":
         # whole overlap to one plate: the one that is pierced (T) or the larger one
@@ -532,6 +594,18 @@ def segment_joint(jt: Joint, plates: list[Plate], settings: Settings) -> None:
         jt.notes.append("finger pattern doesn't match the corner - a small corner piece may come loose")
 
 
+def _dado_notes(joints, plates) -> None:
+    """A part with dados in both faces needs machining from both sides."""
+    sides: dict[int, set] = {}
+    for jt in joints:
+        if jt.kind == "dado":
+            sides.setdefault(jt.dado[0], set()).add(jt.dado[3])
+    for jt in joints:
+        if jt.kind == "dado" and len(sides.get(jt.dado[0], ())) > 1:
+            jt.notes.append(f"'{plates[jt.dado[0]].name}' has dados in both faces: it needs machining "
+                            "from both sides (turn the sheet over)")
+
+
 # ---------------------------------------------------------------------------
 # 4. apply
 
@@ -581,14 +655,32 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
         if jt.kind == "fingers" and jt.segments and len(jt.segments) < 2:
             jt.notes.append("joint is too short for fingers")
 
+    _dado_notes(res.joints, plates)
+
     report("Cutting joints", 0.65)
     removals: dict[int, list] = {p.index: [] for p in plates}
     split_tabs: dict[tuple, dict] = {}   # (P, Q) -> {+1: [pieces], -1: [pieces]}
     cl = max(0.0, settings.clearance)
+    dado_slabs: dict[tuple, object] = {}       # (grooved, inserted) -> slab, for 3-way corners
     for jt in res.joints:
         if not jt.segments:
             continue
         size = 4 * max(plates[jt.a].thickness, plates[jt.b].thickness) + 10
+        if jt.kind == "dado":
+            grooved, ins, depth, side = jt.dado
+            slab = _dado_slab(jt, plates, 4 * float(np.linalg.norm(bbox(jt.region)[1] - bbox(jt.region)[0])) + size)
+            dado_slabs[(grooved, ins)] = slab
+            groove = common(jt.region, slab)
+            if cl > 0:
+                # clearance across the groove: cl/2 on each side of the inserted part
+                n_i = np.asarray(plates[ins].normal, float) * (cl / 2)
+                wide = fuse_many([jt.region, translate(jt.region, n_i), translate(jt.region, -n_i)])
+                groove = common(common(wide, slab), plates[grooved].extended)
+            removals[grooved].append(groove)
+            deep = cut_many(jt.region, [slab])
+            if volume(deep) > MIN_VOL:
+                removals[ins].append(deep)
+            continue
         members = [jt.a, jt.b] + ([jt.partner] if jt.partner >= 0 else [])
         for sg in jt.segments:
             losers = [m for m in members if m != sg.owner]
@@ -603,7 +695,17 @@ def build(plates: list[Plate], settings: Settings, progress=None) -> JointResult
                     split_tabs.setdefault((sg.owner, loser), {1: [], -1: []})[sg.side].append(piece)
     for k in res.corners:
         for i in k.plates:
-            if i != k.owner:
+            if i == k.owner:
+                continue
+            slab = dado_slabs.get((i, k.owner))
+            if slab is not None:
+                # the inserted part owns this corner, but only as deep as its dado:
+                # the grooved part keeps the rest (no through hole at the dado's end)
+                removals[i].append(common(k.region, slab))
+                rest = cut_many(k.region, [slab])
+                if volume(rest) > MIN_VOL:
+                    removals[k.owner].append(rest)
+            else:
                 removals[i].append(k.region)
 
     for p in plates:

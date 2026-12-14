@@ -87,11 +87,29 @@ def _describe(floor: Floor) -> str:
     return f"the {floor.depth:g} mm deep pocket on the {floor.side} face"
 
 
-def check_floors(plate, floors, profile, regions, tol: float = EDGE_TOL):
-    """Split pocket floors into supported ones and notes about the rest."""
+def _touches(w, shapes, tol):
+    lo, hi = bbox(w)
+    for rg in shapes:
+        rlo, rhi = bbox(rg)
+        if np.any(rlo > hi + 1) or np.any(rhi < lo - 1):
+            continue
+        d = BRepExtrema_DistShapeShape(w, rg)
+        if d.IsDone() and d.Value() < tol:
+            return True
+    return False
+
+
+def check_floors(plate, floors, profile, regions, tol: float = EDGE_TOL, dados=()):
+    """Split pocket floors into supported ones and notes about the rest.
+
+    ``dados``: regions of the dado joints grooved into this plate. Floors at
+    those are the grooves: always supported, wherever they run."""
     a, b = _segments([lp for f in profile for lp in (lambda o, h: ([o] if o else []) + h)(*face_loops(f))])
     ok, notes = [], []
     for fl in floors:
+        if dados and _touches(floor_world(plate, fl), dados, tol):
+            ok.append(fl)
+            continue
         loops = floor_loops(fl)
         pts = np.concatenate([np.asarray(loop_polyline(lp, 5.0)) for lp in loops]) if loops else np.zeros((0, 2))
         if _min_dist(pts, a, b) < tol:
@@ -99,18 +117,7 @@ def check_floors(plate, floors, profile, regions, tol: float = EDGE_TOL):
                          "yet, so it's left out (the part is cut full thickness there)")
             continue
         if regions:
-            w = floor_world(plate, fl)
-            lo, hi = bbox(w)
-            hit = False
-            for rg in regions:
-                rlo, rhi = bbox(rg)
-                if np.any(rlo > hi + 1) or np.any(rhi < lo - 1):
-                    continue
-                d = BRepExtrema_DistShapeShape(w, rg)
-                if d.IsDone() and d.Value() < tol:
-                    hit = True
-                    break
-            if hit:
+            if _touches(floor_world(plate, fl), regions, tol):
                 notes.append(f"{_describe(fl)} touches a joint; pockets at joints aren't supported yet, "
                              "so it's left out")
                 continue

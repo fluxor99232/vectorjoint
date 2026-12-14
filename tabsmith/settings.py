@@ -20,7 +20,7 @@ PROCESS_NAMES = {"laser": "Laser", "cnc": "CNC"}
 
 @dataclass
 class JointOverride:
-    kind: str = "auto"        # auto | fingers | tabs | halving | split | butt | none
+    kind: str = "auto"        # auto | fingers | tabs | dado | halving | split | butt | none
     count: int = 0            # number of segments, 0 = automatic
     flip: bool = False        # swap which plate owns which segment
     halving_split: float = 0.5  # cross-halving: where along the joint the two slots meet (0..1)
@@ -78,6 +78,10 @@ class LaserSettings(MachineSettings):
 
 @dataclass
 class CncSettings(MachineSettings):
+    # --- joints
+    t_joints: str = "tabs"              # T-joints into CNC parts: tabs (through slots) | dado (groove)
+    dado_depth: float = 33.0            # % of the grooved part's thickness
+
     # --- cutting
     tool_diameter: float = 6.0          # mm, end mill; parts are never closer than this
     inside_layer: bool = True           # inside cuts (holes, slots) on their own layer CUT_INSIDE

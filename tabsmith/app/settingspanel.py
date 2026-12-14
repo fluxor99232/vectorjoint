@@ -195,6 +195,19 @@ CNC = [
          "Joint corners: only where parts fit together; other cutouts keep rounded corners.\n"
          "All inside corners: every sharp inside corner, e.g. for square cutouts."),
     ]),
+    ("Joints", [
+        ("cnc.t_joints", "T-joints", lambda: _combo([("tabs", "Tabs and slots"), ("dado", "Dado")]),
+         "How a part whose edge ends on the face of a CNC part is joined to it.\n"
+         "Tabs and slots: tabs go through slots cut in the other part.\n"
+         "Dado: the edge sits in a groove milled into the other part's face; nothing shows on "
+         "its far side. Grooves go on the pocket layers. Grooves that stop inside the part get "
+         "reliefs at their ends.\n"
+         "Joints where this doesn't work (the other part is cut on the laser, the groove would "
+         "be narrower than the tool) stay tabs and slots. Each joint can be changed in the Joints list."),
+        ("cnc.dado_depth", "Dado depth", lambda: _dspin(5, 90, 1, 0, " %"),
+         "Groove depth as a share of the grooved part's thickness. A third is common; deeper "
+         "grooves hold better but weaken the grooved part."),
+    ]),
     ("Screw holes", [
         ("cnc.screws", "", lambda: QCheckBox("Screw holes to hold parts down"),
          "Drill these first and screw the sheet to the spoilboard through them: every part stays "

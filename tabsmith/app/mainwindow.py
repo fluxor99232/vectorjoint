@@ -28,7 +28,7 @@ STEP_FILTER = "STEP files (*.step *.stp *.STEP *.STP)"
 PROJECT_FILTER = f"Tabsmith projects (*{PROJECT_EXT})"
 OPEN_FILTER = f"Projects and STEP files (*{PROJECT_EXT} *.step *.stp *.STEP *.STP);;{PROJECT_FILTER};;{STEP_FILTER}"
 OPENABLE = (PROJECT_EXT, ".step", ".stp")
-KIND_ITEMS = [("auto", "Auto"), ("fingers", "Fingers"), ("tabs", "Tabs"),
+KIND_ITEMS = [("auto", "Auto"), ("fingers", "Fingers"), ("tabs", "Tabs"), ("dado", "Dado"),
               ("halving", "Halving"), ("split", "Split"), ("butt", "Butt"), ("none", "Leave as is")]
 KIND_NAMES = dict(KIND_ITEMS)
 
@@ -840,8 +840,10 @@ class MainWindow(QMainWindow):
                 name.setToolTip("\n".join(j["notes"]))
             t.setItem(row, 0, name)
             combo = QComboBox()
+            # what Auto does: the engine's pick (a T-joint can become a dado by the CNC setting)
+            auto = j["kind"] if ov.kind == "auto" and j["kind"] in KIND_NAMES else j["auto_kind"]
             for data, text in KIND_ITEMS:
-                label = f"Auto \u00b7 {KIND_NAMES[j['auto_kind']].lower()}" if data == "auto" else text
+                label = f"Auto \u00b7 {KIND_NAMES[auto].lower()}" if data == "auto" else text
                 combo.addItem(label, data)
             combo.setCurrentIndex(max(0, combo.findData(ov.kind)))
             combo.currentIndexChanged.connect(lambda _i, k=j["key"], c=combo: self._joint_kind(k, c.currentData()))

@@ -47,6 +47,14 @@ def _joint_relevant(s: Settings) -> dict:
     return d
 
 
+def _dado_relevant(s: Settings) -> str:
+    # dados depend on which plates are CNC-cut, the depth and the tool (narrow grooves fall back
+    # to tabs); only when dados are in use, so other machine settings never redo the joints
+    if s.cnc.t_joints != "dado" and not any(o.kind == "dado" for o in s.joint_overrides.values()):
+        return ""
+    return repr((s.cnc.t_joints, s.cnc.dado_depth, s.cnc.tool_diameter, s.cnc_above, s.materials))
+
+
 def _relief_relevant(s: Settings, plates) -> tuple:
     # reliefs depend on which plates are CNC-cut and on the CNC tool and relief settings
     return (repr({k: getattr(s.cnc, k) for k in RELIEF_KEYS}),
@@ -94,7 +102,7 @@ class Pipeline:
             raise RuntimeError("no file loaded")
         res = self.result
         s = settings
-        jk = repr(_joint_relevant(s))
+        jk = repr(_joint_relevant(s)) + _dado_relevant(s)
         if jk != self._joint_key:
             t = time.time()
             if progress:
@@ -135,7 +143,8 @@ class Pipeline:
                 floors = pocket_floors(p)
                 notes = []
                 if floors:
-                    ok, notes = P.check_floors(p, floors, section_faces(p), regions)
+                    dados = [j.region for j in res.joints if j.kind == "dado" and j.dado[0] == p.index]
+                    ok, notes = P.check_floors(p, floors, section_faces(p), regions, dados=dados)
                     if ok and s.process_for(p.thickness) != "cnc":
                         notes.append(f"{len(ok)} pocket{'s' if len(ok) != 1 else ''} left out: the laser "
                                      "only cuts through. Cut this material on the CNC to get them.")
@@ -234,7 +243,7 @@ class Pipeline:
         pmsgs = []
         for fl in plate.pockets:
             try:
-                pb = R.unreachable_in(fl.face, tool)
+                pb = R.unreachable_in(fl.face, tool, section_faces(plate))
             except Exception as e:
                 pmsgs.append(f"couldn't check whether the {tool:g} mm tool reaches all of a pocket ({e})")
                 continue
