@@ -210,6 +210,22 @@ def layout(parts: list[Part2D], settings) -> tuple[list[Sheet], list[str]]:
     return sheets, warnings
 
 
+def loop_area(loop) -> float:
+    pts = loop_polyline(loop, 10)
+    return abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]))) / 2
+
+
+def sheet_usage(sh: Sheet) -> float:
+    """Fraction of the sheet covered by parts (holes don't count)."""
+    if sh.width <= 0 or sh.height <= 0:
+        return 0.0
+    area = 0.0
+    for pl in sh.parts:
+        area += sum(loop_area(lp) for lp in pl.loops[:pl.outer_count])
+        area -= sum(loop_area(lp) for lp in pl.loops[pl.outer_count:])
+    return max(0.0, min(1.0, area / (sh.width * sh.height)))
+
+
 # ---------------------------------------------------------------------------
 # label placement: the point inside the part farthest from any edge
 

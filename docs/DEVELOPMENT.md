@@ -150,7 +150,7 @@ depends on:
 | `settings.py` | `Settings` dataclass: shared joint settings, `laser: LaserSettings` and `cnc: CncSettings` (both `MachineSettings`), `materials` (thickness → machine), per-joint/per-part overrides, sidecar JSON. |
 | `project.py` | `.tabsmith` project files: linked STEP path (relative, with an absolute fallback), `Settings`, output base. |
 | `cli.py` | Command line, including `--watch`. |
-| `app/` | PySide6 app: `mainwindow.py` (tables, actions, watch/auto-export, help), `preferences.py` (Settings… dialog), `viewer3d.py` (OpenGL 3.3 core viewer with painter overlay labels), `sheetview.py` (QGraphicsView of the sheets), `settingspanel.py`, `worker.py` (runs the pipeline on a QThread). |
+| `app/` | PySide6 app: `mainwindow.py` (tables, actions, watch/auto-export, help), `preferences.py` (Settings… dialog), `theme.py` (light/dark colours, app style sheet), `viewer3d.py` (OpenGL 3.3 core viewer with painter overlay labels), `sheetview.py` (QGraphicsView of the sheets), `settingspanel.py`, `worker.py` (runs the pipeline on a QThread). |
 
 ## 5. The joint engine (`joints.py`)
 
@@ -260,6 +260,20 @@ handed to exactly one owner. The invariants in §2 follow from that.
   pieces from slivers.
 * OCP links against ~58 VTK libraries, so the app bundle is ~1 GB (VTK ~300 MB).
   They can't be left out: OCP won't import without them.
+
+### Qt / PySide notes
+
+* **Keep Python references to `QGraphicsScene` items.** `SheetView` stores every
+  item it adds in `_items`. Without that, PySide deleted the item under the
+  mouse once `itemAt()` had returned a wrapper for it and the wrapper was
+  dropped: clicking a sheet made its background disappear.
+* **Colours for text** come from `theme.py`, computed from the current palette.
+  `palette(mid)` in a style sheet is nearly black in macOS dark mode. Mark
+  labels with `setProperty("role", "heading" | "secondary")`. The main window
+  re-applies the style sheet and redraws the sheet view when the system
+  switches between light and dark.
+* The toolbar can't be hidden (no context menu, no toggle action), and window
+  geometry and splitter sizes are kept in QSettings, never toolbar state.
 
 ## 7. STEP specifics
 

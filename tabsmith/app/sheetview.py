@@ -9,8 +9,10 @@ from PySide6.QtWidgets import (QGraphicsItem, QGraphicsPathItem, QGraphicsRectIt
                                QGraphicsSimpleTextItem, QGraphicsView)
 
 from ..flatten import loop_polyline
+from ..layout import sheet_usage
 from ..settings import PROCESS_NAMES
 from ..text import text_polylines
+from .theme import is_dark
 
 SHEET_GAP = 40.0
 
@@ -50,20 +52,41 @@ class SheetView(QGraphicsView):
         self.setViewportUpdateMode(QGraphicsView.BoundingRectViewportUpdate)
         self.setFrameShape(QGraphicsView.NoFrame)
         self.items_by_plate: dict[int, list[PartItem]] = {}
+        self.sheet_rects: dict[int, QRectF] = {}
+        # Python references to every scene item. Without them PySide can delete an
+        # item once a lookup like itemAt() has handed out (and dropped) a wrapper for
+        # it: clicking a sheet made its background disappear.
+        self._items = []
         self.selected = -1
         self._fitted = False
+        self._sheets, self._settings, self._dark = [], None, None
+
+    def restyle(self):
+        """Redraw in the current light/dark colours, if they changed."""
+        if self._settings is not None and is_dark() != self._dark:
+            self.set_sheets(self._sheets, self._settings)
+
+    def zoom_to_sheet(self, index):
+        r = self.sheet_rects.get(index)
+        if r is not None:
+            self.fitInView(r.adjusted(-r.width() * 0.04 - 10, -r.height() * 0.08 - 20,
+                                      r.width() * 0.04 + 10, r.height() * 0.04 + 10), Qt.KeepAspectRatio)
+            self._fitted = True
 
     def set_sheets(self, sheets, settings, keep_view=True):
+        self._sheets, self._settings = sheets, settings
         sc = self.scene()
         sc.clear()
+        self._items = []
         self.items_by_plate = {}
-        dark = self.palette().color(self.backgroundRole()).lightness() < 128
+        self.sheet_rects = {}
+        dark = self._dark = is_dark()
         sheet_fill = QColor(58, 58, 62) if dark else QColor(255, 255, 255)
         sheet_pen = QPen(QColor(120, 120, 128), 0)
         cut_pen = QPen(QColor(230, 40, 40), 0)
         cut_pen.setCosmetic(True)
         cut_pen.setWidthF(1.2)
-        eng_brush = QBrush(QColor(40, 90, 230))
+        eng_brush = QBrush(QColor(120, 160, 255) if dark else QColor(40, 90, 230))
         self.setBackgroundBrush(QColor(38, 38, 41) if dark else QColor(232, 232, 236))
         ox = 0.0
         H = max((s.height for s in sheets), default=0)
@@ -73,22 +96,27 @@ class SheetView(QGraphicsView):
             r.setPen(sheet_pen)
             r.setZValue(-10)
             sc.addItem(r)
+            self._items.append(r)
+            self.sheet_rects[sh.index] = r.rect()
             ms = settings.machine(sh.process) if hasattr(settings, "machine") else settings
             cap = QGraphicsSimpleTextItem(f"Sheet {sh.index + 1}  ·  {PROCESS_NAMES.get(sh.process, '')}  ·  "
                                           f"{sh.thickness:g} mm  ·  "
-                                          f"{sh.width:.0f} × {sh.height:.0f} mm  ·  {len(sh.parts)} parts")
+                                          f"{sh.width:.0f} × {sh.height:.0f} mm  ·  {len(sh.parts)} parts  ·  "
+                                          f"{sheet_usage(sh) * 100:.0f} % used")
             cap.setBrush(QColor(150, 150, 156) if dark else QColor(90, 90, 96))
             f = QFont()
             f.setPointSizeF(max(6.0, min(sh.width, 600) / 60))
             cap.setFont(f)
             cap.setPos(ox, H - sh.height - f.pointSizeF() * 2.0)
             sc.addItem(cap)
+            self._items.append(cap)
             for pl in sh.parts:
                 item = PartItem(loops_path(pl.loops, H, ox), pl.part.plate_index, pl.part.name)
                 item.setPen(cut_pen)
                 item.setBrush(QColor(255, 255, 255, 0))
                 item.setZValue(1)
                 sc.addItem(item)
+                self._items.append(item)
                 self.items_by_plate.setdefault(pl.part.plate_index, []).append(item)
                 if ms.labels and pl.label_size > 0:
                     polys = text_polylines(pl.part.name, pl.label_size, *pl.label_pos, angle=pl.label_angle)
@@ -102,6 +130,7 @@ class SheetView(QGraphicsView):
                             tp.closeSubpath()
                         ti = sc.addPath(tp, QPen(Qt.NoPen), eng_brush)
                         ti.setZValue(2)
+                        self._items.append(ti)
             ox += sh.width + SHEET_GAP
         sc.setSceneRect(sc.itemsBoundingRect().adjusted(-20, -20, 20, 20))
         self._apply_selection()
@@ -153,10 +182,8 @@ class SheetView(QGraphicsView):
         super().mouseReleaseEvent(e)
         if e.button() == Qt.LeftButton and hasattr(self, "_press") and \
                 (e.position() - self._press).manhattanLength() < 4:
-            it = self.itemAt(e.position().toPoint())
-            while it is not None and not isinstance(it, PartItem):
-                it = it.parentItem()
-            self.partClicked.emit(it.index if isinstance(it, PartItem) else -1)
+            hit = [it for it in self.items(e.position().toPoint()) if isinstance(it, PartItem)]
+            self.partClicked.emit(hit[0].index if hit else -1)
 
     def mousePressEvent(self, e):
         self._press = e.position()

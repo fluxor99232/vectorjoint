@@ -41,6 +41,20 @@ def _line(placeholder=""):
     return w
 
 
+class ChoiceCheckBox(QCheckBox):
+    """A checkbox for a setting stored as one of two strings."""
+
+    def __init__(self, text, on, off):
+        super().__init__(text)
+        self.on, self.off = on, off
+
+    def value(self):
+        return self.on if self.isChecked() else self.off
+
+    def set_value(self, v):
+        self.setChecked(v == self.on)
+
+
 def _combo(items):
     w = QComboBox()
     for data, text in items:
@@ -96,11 +110,10 @@ def _output(m):
 
 LASER = [
     ("Cutting", [
-        ("laser.kerf_in", "Kerf compensation", lambda: _combo([("lightburn", "In LightBurn"),
-                                                               ("tabsmith", "In Tabsmith")]),
-         "In LightBurn: parts are exported at their true size and LightBurn's Kerf Offset "
+        ("laser.kerf_in", "Kerf", lambda: ChoiceCheckBox("Compensate in Tabsmith", "tabsmith", "lightburn"),
+         "Off: parts are exported at their true size and LightBurn's Kerf Offset "
          "(stored with your material settings) does the compensation.\n"
-         "In Tabsmith: outlines are offset here; turn Kerf Offset off in LightBurn."),
+         "On: outlines are offset here by half the kerf; turn Kerf Offset off in LightBurn."),
         ("laser.kerf_table", "Kerf by thickness", lambda: _line("3: 0.1"),
          "Kerf per material thickness, as 'thickness: kerf', separated by commas, e.g. 3: 0.1, 6: 0.15"),
         ("laser.kerf", "Other thicknesses", lambda: _dspin(0, 1, 0.01, 3),
@@ -154,6 +167,7 @@ class SettingsPanel(QScrollArea):
         if export_location:
             lay.addWidget(self._head("Export to"))
             self.out_label = QLabel()
+            self.out_label.setProperty("role", "secondary")
             self.out_label.setWordWrap(True)
             self.out_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
             lay.addWidget(self.out_label)
@@ -188,7 +202,7 @@ class SettingsPanel(QScrollArea):
 
     def _head(self, title):
         head = QLabel(title.upper())
-        head.setStyleSheet("font-weight: 600; color: palette(mid); font-size: 11px; margin-top: 10px;")
+        head.setProperty("role", "heading")     # colour from theme.py
         return head
 
     def _add_section(self, lay, title, fields):
@@ -213,9 +227,17 @@ class SettingsPanel(QScrollArea):
             return
         self.out_label.setText(text or "Open a design first")
         self.out_label.setToolTip(text)
-        self.out_label.setStyleSheet("color: palette(mid);" if is_default else "")
+        self.out_label.setProperty("role", "secondary" if is_default else "")
+        self.out_label.style().unpolish(self.out_label)
+        self.out_label.style().polish(self.out_label)
         self.btn_out.setEnabled(bool(text))
         self.btn_out_reset.setEnabled(bool(text) and not is_default)
+
+    def label_machines(self, used: dict):
+        """Tab titles name the thicknesses each machine cuts, e.g. 'Laser · 3 mm'."""
+        for i, proc in enumerate(("laser", "cnc")):
+            name = ("Laser", "CNC")[i]
+            self.tabs.setTabText(i, f"{name} · {used[proc]}" if used.get(proc) else name)
 
     def show_machine(self, process):
         self.tabs.setCurrentIndex(1 if process == "cnc" else 0)
@@ -231,7 +253,7 @@ class SettingsPanel(QScrollArea):
             w.valueChanged.connect(self._emit)
 
     def _sync_enabled(self):
-        own = self.widgets["laser.kerf_in"].currentData() == "tabsmith"
+        own = self.widgets["laser.kerf_in"].isChecked()
         self.widgets["laser.kerf_table"].setEnabled(own)
         self.widgets["laser.kerf"].setEnabled(own)
         for m in ("laser", "cnc"):
@@ -247,7 +269,9 @@ class SettingsPanel(QScrollArea):
         try:
             for attr, w in self.widgets.items():
                 v = get_attr(s, attr)
-                if isinstance(w, QCheckBox):
+                if isinstance(w, ChoiceCheckBox):
+                    w.set_value(v)
+                elif isinstance(w, QCheckBox):
                     w.setChecked(bool(v))
                 elif isinstance(w, QLineEdit):
                     w.setText(str(v))
@@ -262,7 +286,9 @@ class SettingsPanel(QScrollArea):
 
     def apply(self, s: Settings):
         for attr, w in self.widgets.items():
-            if isinstance(w, QCheckBox):
+            if isinstance(w, ChoiceCheckBox):
+                v = w.value()
+            elif isinstance(w, QCheckBox):
                 v = w.isChecked()
             elif isinstance(w, QLineEdit):
                 v = w.text().strip()

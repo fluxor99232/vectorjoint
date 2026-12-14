@@ -34,7 +34,7 @@ class PreferencesDialog(QDialog):
         lay.addLayout(form)
         note = QLabel("Applies to every design, except materials you set to Laser or CNC yourself.")
         note.setWordWrap(True)
-        note.setStyleSheet("color: palette(mid);")
+        note.setProperty("role", "secondary")
         lay.addWidget(note)
 
         lay.addSpacing(8)
@@ -42,7 +42,7 @@ class PreferencesDialog(QDialog):
         note = QLabel("Used the first time you open a STEP file. Designs you've opened before keep "
                       "their own settings.")
         note.setWordWrap(True)
-        note.setStyleSheet("color: palette(mid);")
+        note.setProperty("role", "secondary")
         lay.addWidget(note)
         self.panel = SettingsPanel(export_location=False)
         lay.addWidget(self.panel, 1)

@@ -46,6 +46,8 @@ your laser software.
 * **Joints** list: per joint, override the type (fingers, tabs, halving, split, butt,
   none), the number of segments, or flip which plate gets which fingers.
 * **Parts** list: leave parts out, set a quantity, or set a corner priority.
+* **Sheets** list: every sheet with its machine, material, size, number of
+  parts and how much of it is used. Select one to zoom to it.
 * **Watch File** (on by default): when you re-export the STEP from Shapr3D,
   Tabsmith reloads it. With **Auto-Export** on, it also rewrites the cut files.
 * **Export to** (top of the settings panel): where Export and Auto-Export write
@@ -134,8 +136,8 @@ tune joints in the app and batch-export from a script.
 | 3-way corners go to | Largest part, or the part with the highest priority (Parts list). |
 | Extend butt joints | Treat plates touching another plate's face as going through it. |
 | **Laser** | |
-| Kerf compensation | **In LightBurn** (default): parts are exported at their true size and LightBurn's Kerf Offset, stored with your material settings, does the rest. **In Tabsmith**: outlines are offset by half the kerf here; switch Kerf Offset off in LightBurn. |
-| Kerf by thickness | Used with *In Tabsmith*: kerf per material thickness, e.g. `3: 0.1, 6: 0.15`. *Other thicknesses* covers the rest. |
+| Kerf: Compensate in Tabsmith | **Off** (default): parts are exported at their true size and LightBurn's Kerf Offset, stored with your material settings, does the rest. **On**: outlines are offset by half the kerf here; switch Kerf Offset off in LightBurn. |
+| Kerf by thickness | Used with *Compensate in Tabsmith*: kerf per material thickness, e.g. `3: 0.1, 6: 0.15`. *Other thicknesses* covers the rest. |
 | Sheet width / height | Your bed or stock size (default 750 × 460 mm). Height "Unlimited" makes one strip. |
 | Format | SVG, DXF or both; optionally one file per sheet. |
 | **CNC** | |

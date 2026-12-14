@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 
-from PySide6.QtCore import QFileSystemWatcher, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QIcon, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow,
@@ -17,6 +17,7 @@ from .. import __version__
 from ..export import export_all
 from ..project import EXTENSION as PROJECT_EXT, Project, is_project_path
 from ..settings import PROCESS_NAMES, JointOverride, PartOverride, Settings, sidecar_path
+from . import theme
 from .preferences import PreferencesDialog
 from .settingspanel import SettingsPanel
 from .sheetview import SheetView
@@ -48,6 +49,8 @@ If you model the halves yourself, they get the same alternating tabs.</li>
 <li>Bodies you rename in Shapr3D keep their names; unnamed ones ("Body 01") are named from
 their position (Bottom, Back, Left, Shelf, Divider...). Names become the engraved labels and
 keep your per-joint settings across re-exports.</li>
+<li>Each material thickness is cut on the <b>laser</b> or the <b>CNC router</b>: see the
+<b>Materials</b> tab. Thicker materials go to the CNC by default (Tabsmith ▸ Settings…).</li>
 <li>Export as STEP into a folder and keep <b>Watch</b> on: Tabsmith reloads (and can re-export)
 whenever the file changes.</li>
 </ul>
@@ -102,6 +105,11 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self.setAcceptDrops(True)
         self._update_enabled()
+        self._restore_layout()
+        theme.apply()
+        hints = QApplication.styleHints()
+        if hasattr(hints, "colorSchemeChanged"):   # Qt 6.5+
+            hints.colorSchemeChanged.connect(lambda *_: self._theme_changed())
 
     # ------------------------------------------------------------------ setup
     def _default_settings(self) -> Settings:
@@ -169,16 +177,13 @@ class MainWindow(QMainWindow):
 
     def _build_ui(self):
         tb = QToolBar("Main", self)
+        tb.setObjectName("main")       # styled in theme.py (macOS draws checked buttons grey on grey)
         tb.setMovable(False)
+        tb.setFloatable(False)
+        tb.toggleViewAction().setVisible(False)   # the only toolbar: it can't be hidden
+        tb.setContextMenuPolicy(Qt.PreventContextMenu)
         tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
         tb.setIconSize(QSize(18, 18))
-        # Qt's default look for checked toolbar buttons on macOS is grey on grey
-        tb.setStyleSheet("""
-            QToolBar QToolButton { padding: 3px 10px; border-radius: 6px; color: palette(button-text); }
-            QToolBar QToolButton:hover:!checked { background: palette(midlight); }
-            QToolBar QToolButton:checked { background: palette(highlight); color: palette(highlighted-text); }
-            QToolBar QToolButton:disabled { color: palette(mid); }
-        """)
         self.addToolBar(tb)
         tb.addAction(self.act_open)
         tb.addAction(self.act_reload)
@@ -192,7 +197,8 @@ class MainWindow(QMainWindow):
         tb.addAction(self.act_autoexport)
         self.btn_export = QToolButton()
         self.btn_export.setDefaultAction(self.act_export)
-        self.btn_export.setStyleSheet("QToolButton { font-weight: 600; padding: 3px 12px; }")
+        self.btn_export.setObjectName("export")
+        self.btn_export.setToolButtonStyle(Qt.ToolButtonTextOnly)   # not the icon on macOS
         tb.addWidget(self.btn_export)
 
         # left: parts / joints / issues
@@ -212,12 +218,18 @@ class MainWindow(QMainWindow):
         self.materials_table.setToolTip("Every sheet thickness in the design, and which machine cuts it. "
                                         "Auto follows the threshold in Tabsmith ▸ Settings.")
         self.materials_table.itemSelectionChanged.connect(self._material_selected)
+        self.sheets_table = self._table(["Sheet", "Machine", "Material", "Size (mm)", "Parts", "Used"])
+        self.sheets_table.setToolTip("Select a sheet to show it in the Sheets view.")
+        self.sheets_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.sheets_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.sheets_table.itemSelectionChanged.connect(self._sheet_selected)
         self.issues = QListWidget()
         self.issues.setWordWrap(True)
         self.issues.setAlternatingRowColors(True)
         self.left.addTab(self.materials_table, "Materials")
         self.left.addTab(self.parts_table, "Parts")
         self.left.addTab(self.joints_table, "Joints")
+        self.left.addTab(self.sheets_table, "Sheets")
         self.left.addTab(self.issues, "Issues")
 
         # centre: 3D / sheets / welcome
@@ -283,6 +295,7 @@ class MainWindow(QMainWindow):
         split.setSizes([420, 760, 330])
         split.setChildrenCollapsible(False)
         self.setCentralWidget(split)
+        self.split = split
 
         sb = self.statusBar()
         self.progress = QProgressBar()
@@ -320,11 +333,12 @@ class MainWindow(QMainWindow):
         title.setAlignment(Qt.AlignCenter)
         title.setStyleSheet("font-size: 22px; font-weight: 600;")
         sub = QLabel("Export your design from Shapr3D as STEP. Tabsmith finds the plates, adds finger joints, "
-                     "tabs and cross-halvings, and lays everything out flat for the laser cutter.")
+                     "tabs and cross-halvings, and lays everything out flat for the laser cutter "
+                     "or CNC router.")
         sub.setWordWrap(True)
         sub.setAlignment(Qt.AlignCenter)
         sub.setMaximumWidth(520)
-        sub.setStyleSheet("color: palette(mid);")
+        sub.setProperty("role", "secondary")
         row = QHBoxLayout()
         row.addStretch(1)
         b1 = QPushButton("Open…")
@@ -680,7 +694,9 @@ class MainWindow(QMainWindow):
         self._fill_materials()
         self._fill_parts()
         self._fill_joints()
+        self._fill_sheets()
         self._fill_issues()
+        self._label_machine_tabs()
         self._joint_selected()
         n_sh = len(payload["sheets"])
         kinds = {}
@@ -917,6 +933,39 @@ class MainWindow(QMainWindow):
                 t.selectRow(row)
         t.blockSignals(False)
 
+    def _fill_sheets(self):
+        t = self.sheets_table
+        t.blockSignals(True)
+        t.setRowCount(0)
+        for row, info in enumerate(self.payload.get("sheet_info", [])):
+            t.insertRow(row)
+            cells = [str(info["index"] + 1), PROCESS_NAMES.get(info["process"], ""), f"{info['thickness']:g} mm",
+                     f"{info['width']:.0f} × {info['height']:.0f}", str(info["parts"]),
+                     f"{info['used'] * 100:.0f} %"]
+            for col, text in enumerate(cells):
+                it = QTableWidgetItem(text)
+                it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                if col != 1:
+                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if col == 0:
+                    it.setData(Qt.UserRole, info["index"])
+                t.setItem(row, col, it)
+        t.blockSignals(False)
+
+    def _sheet_selected(self):
+        rows = self.sheets_table.selectionModel().selectedRows()
+        if not rows:
+            return
+        self.center.setCurrentIndex(1)
+        self.sheets.zoom_to_sheet(self.sheets_table.item(rows[0].row(), 0).data(Qt.UserRole))
+
+    def _label_machine_tabs(self):
+        """Laser/CNC tabs in the settings panel name the thicknesses each one cuts."""
+        used = {"laser": [], "cnc": []}
+        for m in (self.payload or {}).get("materials", []):
+            used[m["process"]].append(f"{m['thickness']:g}")
+        self.panel.label_machines({k: (", ".join(v) + " mm") if v else "" for k, v in used.items()})
+
     def _fill_issues(self):
         self.issues.clear()
         ws = self.payload["warnings"]
@@ -1064,10 +1113,34 @@ class MainWindow(QMainWindow):
     def show_help(self):
         QMessageBox.information(self, "How to Model", HELP_TEXT)
 
+    def _restore_layout(self):
+        geo = self.qs.value("geometry")
+        if geo is not None:
+            self.restoreGeometry(geo)
+        state = self.qs.value("splitter")
+        if state is not None:
+            self.split.restoreState(state)
+
+    def _theme_changed(self):
+        """Light/dark mode switched while running."""
+        theme.apply()
+        self.sheets.restyle()
+        self.viewer.update()
+
+    def changeEvent(self, e):
+        if e.type() in (QEvent.ApplicationPaletteChange, QEvent.PaletteChange, QEvent.ThemeChange):
+            QTimer.singleShot(0, self._theme_changed)
+        super().changeEvent(e)
+
+    def createPopupMenu(self):
+        return None     # no "hide toolbar" menu
+
     def closeEvent(self, e):
         if not self._maybe_save():
             e.ignore()
             return
+        self.qs.setValue("geometry", self.saveGeometry())
+        self.qs.setValue("splitter", self.split.saveState())
         self.thread.quit()
         self.thread.wait(3000)
         super().closeEvent(e)

@@ -5,7 +5,7 @@ import traceback
 
 from PySide6.QtCore import QObject, Signal, Slot
 
-from ..layout import normalise
+from ..layout import normalise, sheet_usage
 from ..mesh import tessellate
 from ..pipeline import Pipeline
 from ..settings import Settings, material_key
@@ -74,6 +74,9 @@ class Worker(QObject):
                 "meshes": self._meshes,
                 "joint_meshes": self._joint_meshes,
                 "sheets": res.sheets,
+                "sheet_info": [{"index": sh.index, "process": sh.process, "thickness": sh.thickness,
+                                "width": sh.width, "height": sh.height, "parts": len(sh.parts),
+                                "used": sheet_usage(sh)} for sh in res.sheets],
                 "warnings": self.pipeline.all_warnings(),
                 "settings": settings_dict,
             }
