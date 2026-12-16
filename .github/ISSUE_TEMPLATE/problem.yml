@@ -1,0 +1,43 @@
+name: Something doesn't work
+description: A bug, a wrong joint, a crash, something confusing
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Please don't attach your own STEP files here:** they contain
+        your computer's user name and folder paths, and issues are public. If the problem needs
+        your model, say so and we'll find a private way to share it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead? Screenshots help a lot (paste them here).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      description: E.g. "File ▸ Open Example ▸ Egg crate, then Run Export".
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: VectorJoint version
+      description: "Help ▸ About VectorJoint (on macOS: VectorJoint ▸ About VectorJoint)"
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Your laser or CNC router, the material, the CAD program you used, error messages.

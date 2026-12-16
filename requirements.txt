@@ -1,0 +1,6 @@
+# Geometry kernel (OpenCascade). Wheels for macOS arm64 + x86_64, Python 3.11-3.13.
+cadquery-ocp==8.0.1.1.0
+ezdxf==1.4.5
+numpy>=1.26
+# Only the core Qt modules (the full PySide6 meta-package drags in WebEngine)
+PySide6-Essentials==6.12.1

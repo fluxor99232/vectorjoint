@@ -1,0 +1,4 @@
+#!/bin/sh
+# AppImage entry: the app, or the command line with "cli" as the first argument
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/lib/VectorJoint/VectorJoint" "$@"

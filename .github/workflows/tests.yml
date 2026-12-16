@@ -1,0 +1,32 @@
+name: Tests
+
+# The whole test suite on Linux and Windows, whenever the code changes. (macOS runs it in
+# packaging/build_mac.sh: on GitHub a macOS minute counts as ten Linux minutes.)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["vectorjoint/**", "tests/**", "examples/**", "requirements.txt", ".github/workflows/tests.yml"]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Qt's system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - run: python -m pip install -r requirements.txt pytest
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q tests

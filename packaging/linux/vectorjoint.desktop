@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=VectorJoint
+GenericName=Joints and cut files for sheet parts
+Comment=Finger joints and flat layouts for laser cutting and CNC routing, from 3D models
+Exec=VectorJoint %f
+Icon=vectorjoint
+Terminal=false
+Categories=Graphics;Engineering;
+MimeType=application/x-vectorjoint;model/step;
+Keywords=laser;cnc;router;finger joint;step;svg;dxf;
+StartupWMClass=VectorJoint

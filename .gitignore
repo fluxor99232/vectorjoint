@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+examples/*_cut*
+examples/*.vectorjoint.json
+packaging/VectorJoint.icns
